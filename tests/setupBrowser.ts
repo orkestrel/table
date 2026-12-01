@@ -1,6 +1,12 @@
-import type { GridRow } from '@src/core'
-import { requireValue } from '@orkestrel/test'
+import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
+import type { GridInterface, GridRow } from '@src/core'
+import type { TableBindingInterface } from '@src/browser'
+import type { BindingLifecycleEvent, BindingLifecycleState, BindingOwnership } from './setup.js'
+import { createRecorder, requireValue, waitForCondition } from '@orkestrel/test'
 import { render } from '@orkestrel/test/browser'
+import { userEvent } from 'vitest/browser'
+import { createGrid } from '@src/core'
+import { createTableBinding, readTable } from '@src/browser'
 
 /** Creates a connected, explicitly keyed native table and its scoped page control.
  * @param authored - Whether to seed native rows.
@@ -90,5 +96,466 @@ export class CallbackControl {
 
 	stop(): void {
 		this.#stopped = true
+	}
+}
+
+/** Drives real `TableBinding` and `Grid` instances in Chromium across synchronization states. */
+export class TableBrowserHarness {
+	readonly #ownership: BindingOwnership
+	#root: HTMLElement | undefined
+	#element: HTMLTableElement | undefined
+	#body: HTMLTableSectionElement | undefined
+	#grid: GridInterface | undefined
+	#binding: TableBindingInterface | undefined
+	#errors = createRecorder<readonly [unknown]>()
+
+	constructor(ownership: BindingOwnership = 'authored') {
+		this.#ownership = ownership
+	}
+
+	get state(): BindingLifecycleState {
+		if (this.#binding === undefined || this.#binding.destroyed) return 'destroyed'
+		if (this.#grid === undefined) return 'destroyed'
+		if (this.#grid.count === 0) return 'empty'
+		if (this.#grid.pagination.limit === undefined || this.#grid.pagination.count <= 1) {
+			return 'bound'
+		}
+		return this.#grid.pagination.page > 1 ? 'tail' : 'paged'
+	}
+
+	get binding(): TableBindingInterface {
+		return requireValue(this.#binding, 'Harness binding has not been arranged')
+	}
+
+	get grid(): GridInterface {
+		return requireValue(this.#grid, 'Harness grid has not been arranged')
+	}
+
+	async arrange(state: BindingLifecycleState): Promise<void> {
+		this.destroy()
+		const authored = this.#ownership === 'authored'
+		const fixture = createNativeTableFixture(authored)
+		const headerRow = requireValue(fixture.element.tHead?.rows[0])
+		const idHeader = requireValue(headerRow.cells[0])
+		idHeader.insertAdjacentHTML(
+			'beforeend',
+			'<button type="button" data-table-sort="missing">Missing</button>',
+		)
+		const projection = readTable(fixture.element)
+		const seedRows = [
+			{ id: 'cedar', name: 'Cedar', age: 30 },
+			{ id: 'ash', name: 'Ash', age: 20 },
+			{ id: 'birch', name: 'Birch', age: 40 },
+		]
+		const grid = createGrid(projection.schema, {
+			rows: authored ? projection.rows : seedRows,
+			...(state === 'bound' ? {} : { limit: 2 }),
+		})
+		if (state === 'tail') grid.pagination.move(2)
+		if (state === 'empty') grid.filter.set({ column: 'name', operator: 'contains', text: 'zzz' })
+
+		this.#errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(fixture.element, grid, {
+			scope: fixture.root,
+			...(authored ? {} : { row: renderTableFixtureRow }),
+			detail: renderTableFixtureDetail,
+			on: { error: this.#errors.handler },
+			error: this.#errors.handler,
+		})
+
+		this.#root = fixture.root
+		this.#element = fixture.element
+		this.#body = fixture.body
+		this.#grid = grid
+		this.#binding = binding
+
+		await waitForCondition(
+			'initial binding render settles',
+			() => this.#element !== undefined && this.#binding !== undefined,
+		)
+		if (state === 'destroyed') binding.destroy()
+	}
+
+	async act(
+		event: BindingLifecycleEvent,
+		input: 'valid' | 'prevented' | 'fault' = 'valid',
+	): Promise<string> {
+		const binding = this.binding
+		const grid = this.grid
+		const root = requireValue(this.#root)
+		const element = requireValue(this.#element)
+		const body = requireValue(this.#body)
+		const before = this.state
+		this.#errors.clear()
+
+		if (before === 'destroyed') {
+			await this.#dispatchAction(event, input, root, element, body, grid, binding, before)
+			return 'ignored'
+		}
+
+		const result = await this.#dispatchAction(
+			event,
+			input,
+			root,
+			element,
+			body,
+			grid,
+			binding,
+			before,
+		)
+		return result
+	}
+
+	destroy(): void {
+		this.#binding?.destroy()
+		this.#grid?.destroy()
+		this.#root?.remove()
+		this.#binding = undefined
+		this.#grid = undefined
+		this.#root = undefined
+		this.#element = undefined
+		this.#body = undefined
+	}
+
+	async #dispatchAction(
+		event: BindingLifecycleEvent,
+		input: 'valid' | 'prevented' | 'fault',
+		root: HTMLElement,
+		element: HTMLTableElement,
+		body: HTMLTableSectionElement,
+		grid: GridInterface,
+		binding: TableBindingInterface,
+		before: BindingLifecycleState,
+	): Promise<string> {
+		switch (event) {
+			case 'click-move': {
+				const target = requireValue(
+					root.querySelector<HTMLButtonElement>(
+						before === 'tail' ? '[data-table-move="previous"]' : '[data-table-move="next"]',
+					),
+				)
+				if (before === 'bound' || before === 'empty' || before === 'destroyed') {
+					target.click()
+					return 'ignored'
+				}
+				const expectedPage = before === 'tail' ? 1 : 2
+				await userEvent.click(target)
+				await waitForCondition('moved page', () => grid.pagination.page === expectedPage)
+				binding.refresh()
+				return 'applied'
+			}
+			case 'change-limit': {
+				const select = requireValue(root.querySelector<HTMLSelectElement>('[data-table-limit]'))
+				const nextValue =
+					input === 'fault' ? 'invalid' : before === 'paged' || before === 'tail' ? '' : '2'
+				if (before === 'destroyed') {
+					select.value = nextValue
+					select.dispatchEvent(new Event('change', { bubbles: true }))
+					return 'ignored'
+				}
+				if (input === 'fault') {
+					await userEvent.selectOptions(select, 'invalid')
+					await waitForCondition('limit error', () => this.#errors.count > 0)
+					return 'refused'
+				}
+				await userEvent.selectOptions(select, nextValue)
+				await waitForCondition('limit changed', () =>
+					nextValue === '' ? grid.pagination.limit === undefined : grid.pagination.limit === 2,
+				)
+				binding.refresh()
+				return 'applied'
+			}
+			case 'click-sort': {
+				const selector =
+					input === 'fault' ? 'button[data-table-sort="missing"]' : 'button[data-table-sort="name"]'
+				const button = requireValue(element.querySelector<HTMLButtonElement>(selector))
+				if (before === 'destroyed') {
+					button.click()
+					return 'ignored'
+				}
+				if (input === 'prevented') {
+					binding.emitter.once('sort', (custom) => custom.preventDefault())
+					await userEvent.click(button)
+					return 'rejected'
+				}
+				if (input === 'fault') {
+					await userEvent.click(button)
+					await waitForCondition('sort fault error', () => this.#errors.count > 0)
+					return 'refused'
+				}
+				await userEvent.click(button)
+				await waitForCondition('sort applied', () => grid.sort.orders().length > 0)
+				binding.refresh()
+				return 'applied'
+			}
+			case 'click-expand': {
+				if (before === 'empty' || before === 'destroyed') {
+					const pageButton = requireValue(
+						root.querySelector<HTMLButtonElement>('[data-table-expand="page"]'),
+					)
+					pageButton.click()
+					return 'ignored'
+				}
+				const rowButton = requireValue(
+					body.querySelector<HTMLButtonElement>(
+						'button[data-table-expand]:not([data-table-expand="page"])',
+					),
+				)
+				if (input === 'prevented') {
+					binding.emitter.once('expand', (custom) => custom.preventDefault())
+					await userEvent.click(rowButton)
+					return 'rejected'
+				}
+				if (input === 'fault') {
+					binding.emitter.once('expand', () => {
+						throw new Error('expand fault')
+					})
+					await userEvent.click(rowButton)
+					await waitForCondition('expand fault error', () => this.#errors.count > 0)
+					binding.refresh()
+					return 'refused'
+				}
+				await userEvent.click(rowButton)
+				await waitForCondition('row expanded', () => grid.expansion.keys.size > 0)
+				binding.refresh()
+				return 'applied'
+			}
+			case 'change-select': {
+				const pageSelect = requireValue(
+					root.querySelector<HTMLInputElement>('input[type="checkbox"][data-table-page]'),
+				)
+				if (before === 'empty' || before === 'destroyed') {
+					pageSelect.click()
+					return 'ignored'
+				}
+				await userEvent.click(pageSelect)
+				await waitForCondition('page selected', () => grid.selection.keys.size > 0)
+				binding.refresh()
+				return 'applied'
+			}
+			case 'dom-mutate': {
+				if (body.rows.length === 0) {
+					const inserted = body.insertRow()
+					inserted.setAttribute('data-table-key', 'elm')
+					renderTableFixtureRow(inserted, { id: 'elm', name: 'Elm', age: 25 })
+					if (input === 'fault') {
+						requireValue(inserted.querySelector('[data-table-column="age"]')).textContent = 'bad'
+					}
+					await waitForCondition('body mutation observed', () => inserted.isConnected)
+					binding.refresh()
+					if (before === 'destroyed' || this.#ownership === 'model') return 'ignored'
+					return this.#errors.count > 0 ? 'refused' : 'applied'
+				}
+				const targetRow = requireValue(body.rows[0])
+				const ageCell = requireValue(targetRow.querySelector('[data-table-column="age"]'))
+				ageCell.textContent = input === 'fault' ? 'bad' : '31'
+				await waitForCondition('cell mutation observed', () => ageCell.isConnected)
+				binding.refresh()
+				if (before === 'destroyed' || this.#ownership === 'model') return 'ignored'
+				return this.#errors.count > 0 ? 'refused' : 'applied'
+			}
+			case 'filter-empty': {
+				if (before === 'destroyed') return 'ignored'
+				const hadRows = grid.count > 0
+				grid.filter.set({ column: 'name', operator: 'contains', text: 'zzz' })
+				binding.refresh()
+				return hadRows ? 'applied' : 'ignored'
+			}
+			case 'filter-clear': {
+				if (before === 'destroyed') return 'ignored'
+				const hadFilter = grid.filter.filters().length > 0
+				grid.filter.remove()
+				binding.refresh()
+				return hadFilter ? 'applied' : 'ignored'
+			}
+			case 'destroy': {
+				binding.destroy()
+				return before === 'destroyed' ? 'ignored' : 'applied'
+			}
+		}
+	}
+}
+
+/** Opens a `TableBrowserHarness` in the requested row-ownership mode. */
+export function createTableBrowserHarness(
+	ownership: BindingOwnership = 'authored',
+): TableBrowserHarness {
+	return new TableBrowserHarness(ownership)
+}
+
+/** Drives one real `TableBinding` subject in the browser and returns its observed `MatrixCase`. */
+export async function driveTableBrowserCase(subject: MatrixSubject): Promise<MatrixCase> {
+	const from = readBindingState(String(subject.from))
+	const event = readBindingEvent(String(subject.event))
+	const ownership: BindingOwnership = subject.ownership === 'model' ? 'model' : 'authored'
+	const input =
+		subject.input === 'prevented' ? 'prevented' : subject.input === 'fault' ? 'fault' : 'valid'
+	const harness = createTableBrowserHarness(ownership)
+	try {
+		await harness.arrange(from)
+		const outcome = await harness.act(event, input)
+		return {
+			label: `${ownership}/${from}/${event}/${input}`,
+			subject,
+			observed: { to: harness.state, outcome },
+		}
+	} finally {
+		harness.destroy()
+	}
+}
+
+/** Drives a population of `TableBinding` subjects sequentially in the browser. */
+export async function collectTableBrowserCases(
+	subjects: readonly MatrixSubject[],
+): Promise<readonly MatrixCase[]> {
+	const cases: MatrixCase[] = []
+	for (const subject of subjects) {
+		cases.push(await driveTableBrowserCase(subject))
+	}
+	return cases
+}
+
+/** Builds typed `StateScenario` transitions covering `TableBinding` synchronization paths. */
+export function buildTableBrowserScenarios(): ReadonlyArray<
+	StateScenario<BindingLifecycleState, BindingLifecycleEvent, TableBrowserHarness>
+> {
+	return [
+		{
+			transition: {
+				name: 'bound enters paged on limit change',
+				from: 'bound',
+				event: 'change-limit',
+				to: 'paged',
+			},
+			arrange: (harness) => harness.arrange('bound'),
+			act: async (harness) => {
+				await harness.act('change-limit', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'paged advances to tail on next move click',
+				from: 'paged',
+				event: 'click-move',
+				to: 'tail',
+			},
+			arrange: (harness) => harness.arrange('paged'),
+			act: async (harness) => {
+				await harness.act('click-move', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'tail returns to paged on previous move click',
+				from: 'tail',
+				event: 'click-move',
+				to: 'paged',
+			},
+			arrange: (harness) => harness.arrange('tail'),
+			act: async (harness) => {
+				await harness.act('click-move', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'paged unpages into bound on empty limit selection',
+				from: 'paged',
+				event: 'change-limit',
+				to: 'bound',
+			},
+			arrange: (harness) => harness.arrange('paged'),
+			act: async (harness) => {
+				await harness.act('change-limit', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'paged enters empty when filtered to zero rows',
+				from: 'paged',
+				event: 'filter-empty',
+				to: 'empty',
+			},
+			arrange: (harness) => harness.arrange('paged'),
+			act: async (harness) => {
+				await harness.act('filter-empty', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'empty restores paged view when active filter clears',
+				from: 'empty',
+				event: 'filter-clear',
+				to: 'paged',
+			},
+			arrange: (harness) => harness.arrange('empty'),
+			act: async (harness) => {
+				await harness.act('filter-clear', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'bound releases resources into terminal destroyed',
+				from: 'bound',
+				event: 'destroy',
+				to: 'destroyed',
+			},
+			arrange: (harness) => harness.arrange('bound'),
+			act: async (harness) => {
+				await harness.act('destroy', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to || !harness.binding.destroyed) {
+					throw new Error('Expected binding to enter terminal destroyed state')
+				}
+			},
+		},
+	]
+}
+
+function readBindingState(name: string): BindingLifecycleState {
+	switch (name) {
+		case 'bound':
+		case 'paged':
+		case 'tail':
+		case 'empty':
+		case 'destroyed':
+			return name
+		default:
+			throw new Error(`Unknown binding state: ${name}`)
+	}
+}
+
+function readBindingEvent(name: string): BindingLifecycleEvent {
+	switch (name) {
+		case 'click-move':
+		case 'change-limit':
+		case 'click-sort':
+		case 'click-expand':
+		case 'change-select':
+		case 'dom-mutate':
+		case 'filter-empty':
+		case 'filter-clear':
+		case 'destroy':
+			return name
+		default:
+			throw new Error(`Unknown binding event: ${name}`)
 	}
 }

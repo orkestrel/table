@@ -38,14 +38,15 @@ import {
 	isUndefined as absentMatcher,
 } from '@orkestrel/contract'
 
-it('compares complete row values without relying on snapshot identity or property order', () => {
-	expect(matchesGridRow({ id: 'ash', name: 'Ash' }, { name: 'Ash', id: 'ash' })).toBe(true)
-	expect(matchesGridRow({ id: 'ash', name: 'Ash' }, { id: 'ash' })).toBe(false)
-	expect(matchesGridRow({ id: 'ash' }, { id: 'elm' })).toBe(false)
-	expect(matchesGridRow(undefined, { id: 'ash' })).toBe(false)
-	expect(matchesGridRow({ id: 'ash', active: false }, { id: 'ash', active: true })).toBe(false)
-})
 describe('grid helper leaves', () => {
+	it('compares complete row values without relying on snapshot identity or property order', () => {
+		expect(matchesGridRow({ id: 'ash', name: 'Ash' }, { name: 'Ash', id: 'ash' })).toBe(true)
+		expect(matchesGridRow({ id: 'ash', name: 'Ash' }, { id: 'ash' })).toBe(false)
+		expect(matchesGridRow({ id: 'ash' }, { id: 'elm' })).toBe(false)
+		expect(matchesGridRow(undefined, { id: 'ash' })).toBe(false)
+		expect(matchesGridRow({ id: 'ash', active: false }, { id: 'ash', active: true })).toBe(false)
+	})
+
 	it('extracts declared columns and only usable row identities', () => {
 		const schema = createGridSchema()
 

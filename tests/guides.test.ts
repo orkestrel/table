@@ -124,7 +124,7 @@ await new GuideCommand({
 		expect(grid.rows.row('ash')).toEqual({ id: 'ash' })
 		expect(grid.selection.keys.has('ash')).toBe(true)
 	})
-	it('manifest lists at least one guide', () => {
+	it('lists at least one guide in the manifest', () => {
 		expect(report.input).toEqual([])
 		expect(entries.length).toBeGreaterThan(0)
 		expect(own.entry.spec).toBe(GUIDE_SPEC)
@@ -152,14 +152,18 @@ await new GuideCommand({
 
 	it('imports only real exports in every root README ```ts fence', () => {
 		const readme = createGuide(requireValue(files['README.md'], 'Missing file: README.md'))
-		const fences = readme.fences().filter((fence) => fence.language === EXAMPLE_LANGUAGE)
-		for (const fence of fences) {
-			for (const { specifier, names } of extractFenceImports(fence.code)) {
+		const imports = readme
+			.fences()
+			.filter((fence) => fence.language === EXAMPLE_LANGUAGE)
+			.flatMap((fence) => extractFenceImports(fence.code))
+			.flatMap(({ names, specifier }) => {
 				const imported = sources.source(specifier)
-				if (imported === undefined) continue
-				const surface = imported.surface().map((symbol) => symbol.name)
-				expect(findMissing(names, surface)).toEqual([])
-			}
+				return imported === undefined
+					? []
+					: [{ names, surface: imported.surface().map((symbol) => symbol.name) }]
+			})
+		for (const { names, surface } of imports) {
+			expect(findMissing(names, surface)).toEqual([])
 		}
 	})
 
@@ -174,8 +178,9 @@ await new GuideCommand({
 		}
 	})
 
-	for (const { entry, guide, source } of entries) {
-		describe(`${entry.concept}`, () => {
+	describe.for(entries.map((row) => [row.entry.concept, row] as const))(
+		'%s',
+		([, { entry, guide, source }]) => {
 			it('uses only listed fence languages', () => {
 				expect(report.fences.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
@@ -225,36 +230,42 @@ await new GuideCommand({
 				)
 			})
 
-			for (const group of guide.methods()) {
-				const entity = group.interface.replace(/Interface$/, '')
-				const documented = group.methods.map((method) => method.name)
-				const examples =
-					entity === group.interface
-						? source.examples(group.interface).map((example) => example.name)
-						: source
-								.examples(group.interface)
-								.map((example) => example.name)
-								.concat(source.examples(entity).map((example) => example.name))
-				describe(`${group.interface} examples`, () => {
-					it('documents an example for every method', () => {
-						const fences = guide
-							.fences()
-							.filter((fence) => fence.language === EXAMPLE_LANGUAGE)
-							.map((fence) => fence.code)
-						expect(findUnexampled(documented, fences, examples)).toEqual([])
-					})
+			describe.for(
+				guide.methods().map((group) => {
+					const entity = group.interface.replace(/Interface$/, '')
+					const documented = group.methods.map((method) => method.name)
+					const examples =
+						entity === group.interface
+							? source.examples(group.interface).map((example) => example.name)
+							: source
+									.examples(group.interface)
+									.map((example) => example.name)
+									.concat(source.examples(entity).map((example) => example.name))
+					return [`${group.interface} examples`, { documented, examples }] as const
+				}),
+			)('%s', ([, { documented, examples }]) => {
+				it('documents an example for every method', () => {
+					const fences = guide
+						.fences()
+						.filter((fence) => fence.language === EXAMPLE_LANGUAGE)
+						.map((fence) => fence.code)
+					expect(findUnexampled(documented, fences, examples)).toEqual([])
 				})
-			}
+			})
 
 			it('imports only real exports in every ```ts fence', () => {
-				const fences = guide.fences().filter((fence) => fence.language === EXAMPLE_LANGUAGE)
-				for (const fence of fences) {
-					for (const { specifier, names } of extractFenceImports(fence.code)) {
+				const imports = guide
+					.fences()
+					.filter((fence) => fence.language === EXAMPLE_LANGUAGE)
+					.flatMap((fence) => extractFenceImports(fence.code))
+					.flatMap(({ names, specifier }) => {
 						const imported = sources.source(specifier)
-						if (imported === undefined) continue
-						const surface = imported.surface().map((symbol) => symbol.name)
-						expect(findMissing(names, surface)).toEqual([])
-					}
+						return imported === undefined
+							? []
+							: [{ names, surface: imported.surface().map((symbol) => symbol.name) }]
+					})
+				for (const { names, surface } of imports) {
+					expect(findMissing(names, surface)).toEqual([])
 				}
 			})
 
@@ -273,8 +284,8 @@ await new GuideCommand({
 					.filter((path) => !source.exists(path))
 				expect(missing).toEqual([])
 			})
-		})
-	}
+		},
+	)
 
 	// Each following test transcribes one runnable fence and asserts every value its comments claim.
 	describe('table.md fences', () => {

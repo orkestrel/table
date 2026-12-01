@@ -137,7 +137,8 @@ describe('PaginationManager', () => {
 			shown: 1,
 			calls: [],
 		})
-		if (page !== undefined) grid.pagination.move(page)
+		if (page === undefined) throw new Error('Expected page 4')
+		grid.pagination.move(page)
 		expect(grid.view.map((row) => row.id)).toStrictEqual(['1'])
 	})
 

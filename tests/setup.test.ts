@@ -1,19 +1,42 @@
 import type { FilterOperator, GridFilter, GridRow } from '@src/core'
-import { NODE_LIMIT, STRING_LIMIT, TEXT_LIMIT } from '@orkestrel/contract'
+import { isRecord, NODE_LIMIT, STRING_LIMIT, TEXT_LIMIT } from '@orkestrel/contract'
 import {
+	BINDING_LIFECYCLE_EVENTS,
+	BINDING_LIFECYCLE_GUARDS,
+	BINDING_LIFECYCLE_STATES,
+	BINDING_OWNERSHIPS,
+	buildTableCoreScenarios,
+	collectTableCoreCases,
+	collectTableFilterCases,
+	compareCellsReverse,
 	compareTextByLength,
 	compareTextNaturally,
+	CORE_GRID_EVENTS,
+	CORE_GRID_GUARDS,
+	CORE_GRID_STATES,
+	createAccessorSchema,
 	createChoiceBudgetSchema,
 	createColumnBudgetSchema,
+	createDeepMetadata,
 	createFilterAdmissibilityVectors,
 	createNodeBudgetSchema,
 	createGridFixture,
 	createGridRows,
 	createGridSchema,
+	createTableCoreHarness,
 	createTextBudgetSchema,
+	driveTableCoreCase,
+	FILTER_OPERATORS,
+	KeyStore,
+	matchDirection,
 	matchTextLoosely,
+	readCoreGridState,
 	readDestroyedWrites,
 	readGridError,
+	TABLE_BROWSER_SUBJECTS,
+	TABLE_MATRIX_SURFACES,
+	TableCoreHarness,
+	TestMetadata,
 } from './setup.js'
 import { describe, expect, it } from 'vitest'
 
@@ -204,5 +227,77 @@ describe('root test setup', () => {
 		// The array alone sits under the node limit, so the fault at one more counts the whole schema.
 		expect(nodes.length).toBeLessThan(NODE_LIMIT)
 		expect(raised.length).toBe(nodes.length + 1)
+	})
+
+	it('builds deep metadata, accessor schemas, cycling test metadata, reverse comparators, direction matchers, and key stores', () => {
+		const deep = createDeepMetadata(3)
+		expect(isRecord(deep.next) && isRecord(deep.next.next)).toBe(true)
+
+		const accessorSchema = createAccessorSchema()
+		expect(accessorSchema.columns[0]?.meta?.icon).toBe('key')
+
+		const metadata = new TestMetadata(2)
+		expect(metadata.calls).toBe(0)
+		expect(metadata.read()).toStrictEqual({ align: 'end' })
+		expect(metadata.read()).toStrictEqual({ align: 'end' })
+		const cyclic = metadata.read()
+		expect(metadata.calls).toBe(3)
+		expect(cyclic.self).toBe(cyclic)
+
+		expect(
+			matchDirection(
+				{ column: 'name', direction: 'ascending' },
+				{ column: 'age', direction: 'ascending' },
+			),
+		).toBe(true)
+		expect(
+			matchDirection(
+				{ column: 'name', direction: 'ascending' },
+				{ column: 'name', direction: 'descending' },
+			),
+		).toBe(false)
+
+		expect(compareCellsReverse('a', 'b')).toBeGreaterThan(0)
+		expect(compareCellsReverse(undefined, 'a')).toBeGreaterThan(0)
+
+		const store = new KeyStore(['1'])
+		expect([...store.keys]).toStrictEqual(['1'])
+		store.keys = new Set(['2', '3'])
+		expect([...store.keys]).toStrictEqual(['2', '3'])
+	})
+
+	it('exposes complete core, filter, and browser matrix catalogs and drives core scenarios', () => {
+		expect(TABLE_MATRIX_SURFACES).toStrictEqual(['core', 'filter', 'browser'])
+		expect(CORE_GRID_STATES).toContain('empty')
+		expect(CORE_GRID_EVENTS).toContain('row-add')
+		expect(CORE_GRID_GUARDS).toHaveLength(2)
+		expect(FILTER_OPERATORS).toStrictEqual(['contains', 'between', 'equals'])
+		expect(BINDING_LIFECYCLE_STATES).toContain('bound')
+		expect(BINDING_LIFECYCLE_EVENTS).toContain('click-move')
+		expect(BINDING_OWNERSHIPS).toStrictEqual(['authored', 'model'])
+		expect(BINDING_LIFECYCLE_GUARDS).toHaveLength(6)
+		expect(TABLE_BROWSER_SUBJECTS.length).toBeGreaterThan(0)
+
+		const harness = createTableCoreHarness()
+		try {
+			expect(harness).toBeInstanceOf(TableCoreHarness)
+			expect(readCoreGridState(harness.grid)).toBe('empty')
+			harness.arrange('later-page')
+			expect(harness.state).toBe('later-page')
+			expect(harness.act('page-move', 'valid')).toBe('applied')
+			expect(harness.state).toBe('first-page')
+		} finally {
+			harness.destroy()
+		}
+
+		expect(
+			driveTableCoreCase({ surface: 'core', from: 'empty', event: 'row-add', input: 'valid' })
+				.observed,
+		).toStrictEqual({ to: 'one-page', outcome: 'applied' })
+		expect(collectTableCoreCases().length).toBe(
+			CORE_GRID_STATES.length * CORE_GRID_EVENTS.length * CORE_GRID_GUARDS.length,
+		)
+		expect(collectTableFilterCases().length).toBeGreaterThan(0)
+		expect(buildTableCoreScenarios().length).toBeGreaterThan(0)
 	})
 })

@@ -1,6 +1,9 @@
 import type { JSONRecord, JSONValue } from '@orkestrel/contract'
+import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
 import type {
 	CellComparator,
+	ColumnCell,
+	FilterOperator,
 	GridOrder,
 	GridKey,
 	GridCell,
@@ -13,7 +16,8 @@ import type {
 	GridSchema,
 } from '@src/core'
 import { STRING_LIMIT, TEXT_LIMIT } from '@orkestrel/contract'
-import { createGrid, isGridError } from '@src/core'
+import { createRecorder } from '@orkestrel/test'
+import { admitsFilter, COLUMN_CELLS, createGrid, isGridError } from '@src/core'
 
 /** Compares text with numeric segments in natural lexical order. */
 export function compareTextNaturally(
@@ -322,5 +326,615 @@ export class KeyStore {
 
 	set keys(keys: ReadonlySet<GridKey>) {
 		this.#keys = keys
+	}
+}
+
+/** Names every rule-table surface partitioned in `table.md`. */
+export type TableMatrixSurface = 'core' | 'filter' | 'browser'
+
+/** Names every lifecycle state of `Grid` modeled in the `core` surface. */
+export type CoreGridState =
+	| 'empty'
+	| 'one-page'
+	| 'first-page'
+	| 'later-page'
+	| 'filtered-empty'
+	| 'destroyed'
+
+/** Names every lifecycle event of `Grid` modeled in the `core` surface. */
+export type CoreGridEvent =
+	| 'row-add'
+	| 'row-update'
+	| 'row-replace'
+	| 'row-move'
+	| 'row-remove'
+	| 'sort-set'
+	| 'sort-remove'
+	| 'filter-exclude'
+	| 'filter-clear'
+	| 'select'
+	| 'expand'
+	| 'page-move'
+	| 'page-resize'
+	| 'clear'
+	| 'destroy'
+
+/** Names every lifecycle state of `TableBinding` modeled in the `browser` surface. */
+export type BindingLifecycleState = 'bound' | 'paged' | 'tail' | 'empty' | 'destroyed'
+
+/** Names every control and synchronization event of `TableBinding` modeled in the `browser` surface. */
+export type BindingLifecycleEvent =
+	| 'click-move'
+	| 'change-limit'
+	| 'click-sort'
+	| 'click-expand'
+	| 'change-select'
+	| 'dom-mutate'
+	| 'filter-empty'
+	| 'filter-clear'
+	| 'destroy'
+
+/** Names the DOM row-ownership modes of `TableBinding`. */
+export type BindingOwnership = 'authored' | 'model'
+
+/** Lists every `surface` value declared in `table.md`. */
+export const TABLE_MATRIX_SURFACES: readonly TableMatrixSurface[] = Object.freeze([
+	'core',
+	'filter',
+	'browser',
+])
+
+/** Lists every `Grid` lifecycle state modeled in `table.md`. */
+export const CORE_GRID_STATES: readonly CoreGridState[] = Object.freeze([
+	'empty',
+	'one-page',
+	'first-page',
+	'later-page',
+	'filtered-empty',
+	'destroyed',
+])
+
+/** Lists every `Grid` manager door modeled in `table.md`. */
+export const CORE_GRID_EVENTS: readonly CoreGridEvent[] = Object.freeze([
+	'row-add',
+	'row-update',
+	'row-replace',
+	'row-move',
+	'row-remove',
+	'sort-set',
+	'sort-remove',
+	'filter-exclude',
+	'filter-clear',
+	'select',
+	'expand',
+	'page-move',
+	'page-resize',
+	'clear',
+	'destroy',
+])
+
+/** Lists every `input` guard combination for the `core` transition check. */
+export const CORE_GRID_GUARDS: readonly MatrixSubject[] = Object.freeze(
+	(['valid', 'invalid'] as const).map((input) => Object.freeze({ surface: 'core', input })),
+)
+
+/** Lists every `FilterOperator` declared by the public contract. */
+export const FILTER_OPERATORS: readonly FilterOperator[] = Object.freeze([
+	'contains',
+	'between',
+	'equals',
+])
+
+/** Lists every `TableBinding` synchronization state modeled in `table.md`. */
+export const BINDING_LIFECYCLE_STATES: readonly BindingLifecycleState[] = Object.freeze([
+	'bound',
+	'paged',
+	'tail',
+	'empty',
+	'destroyed',
+])
+
+/** Lists every `TableBinding` control and DOM event modeled in `table.md`. */
+export const BINDING_LIFECYCLE_EVENTS: readonly BindingLifecycleEvent[] = Object.freeze([
+	'click-move',
+	'change-limit',
+	'click-sort',
+	'click-expand',
+	'change-select',
+	'dom-mutate',
+	'filter-empty',
+	'filter-clear',
+	'destroy',
+])
+
+/** Lists every `TableBinding` row-ownership mode. */
+export const BINDING_OWNERSHIPS: readonly BindingOwnership[] = Object.freeze(['authored', 'model'])
+
+/** Lists every `(ownership, input)` guard assignment for the `browser` transition check. */
+export const BINDING_LIFECYCLE_GUARDS: readonly MatrixSubject[] = Object.freeze(
+	BINDING_OWNERSHIPS.flatMap((ownership) =>
+		(['valid', 'prevented', 'fault'] as const).map((input) =>
+			Object.freeze({ surface: 'browser', ownership, input }),
+		),
+	),
+)
+
+/**
+ * Lists every `(from, event, ownership, input)` subject driven against real `TableBinding`
+ * instances in the browser and verified against `scanMatrixIdle`.
+ */
+export const TABLE_BROWSER_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
+	BINDING_LIFECYCLE_STATES.flatMap((from) =>
+		BINDING_LIFECYCLE_EVENTS.flatMap((event) =>
+			BINDING_LIFECYCLE_GUARDS.map((guard) => Object.freeze({ ...guard, from, event })),
+		),
+	),
+)
+
+/**
+ * Derives the current `CoreGridState` of a `GridInterface` instance.
+ *
+ * @param grid - The grid to inspect.
+ * @returns The matching lifecycle state.
+ */
+export function readCoreGridState(grid: GridInterface): CoreGridState {
+	if (grid.destroyed) return 'destroyed'
+	const stored = grid.rows.rows().length
+	if (stored === 0) return 'empty'
+	if (grid.count === 0) return 'filtered-empty'
+	if (grid.pagination.count <= 1) return 'one-page'
+	return grid.pagination.page > 1 ? 'later-page' : 'first-page'
+}
+
+/** Owns one real `GridInterface` instance for `StateScenario` transitions and matrix cases. */
+export class TableCoreHarness {
+	#grid: GridInterface
+
+	constructor() {
+		this.#grid = createGrid(createGridSchema(), { rows: [], limit: 1 })
+	}
+
+	get grid(): GridInterface {
+		return this.#grid
+	}
+
+	get state(): CoreGridState {
+		return readCoreGridState(this.#grid)
+	}
+
+	arrange(state: CoreGridState): void {
+		this.#grid.destroy()
+		const rows = createGridRows()
+		const first = rows[0]
+		const second = rows[1]
+		if (first === undefined || second === undefined) {
+			throw new Error('Expected fixture rows')
+		}
+		switch (state) {
+			case 'empty':
+				this.#grid = createGrid(createGridSchema(), { rows: [], limit: 1 })
+				return
+			case 'one-page':
+				this.#grid = createGrid(createGridSchema(), { rows: [first], limit: 1 })
+				return
+			case 'first-page':
+				this.#grid = createGrid(createGridSchema(), { rows: [first, second], limit: 1 })
+				return
+			case 'later-page':
+				this.#grid = createGrid(createGridSchema(), { rows: [first, second], limit: 1 })
+				this.#grid.pagination.move(2)
+				return
+			case 'filtered-empty':
+				this.#grid = createGrid(createGridSchema(), { rows: [first, second], limit: 1 })
+				this.#grid.filter.set({ column: 'name', operator: 'contains', text: 'zzz' })
+				return
+			case 'destroyed':
+				this.#grid = createGrid(createGridSchema(), { rows: [first], limit: 1 })
+				this.#grid.destroy()
+		}
+	}
+
+	act(event: CoreGridEvent, input: 'valid' | 'invalid'): string {
+		const valid = input === 'valid'
+		const before = this.state
+		const writes = createRecorder<readonly [string]>()
+		const removes = createRecorder<readonly [string]>()
+		const sorts = createRecorder<readonly [readonly GridOrder[]]>()
+		const filters = createRecorder<readonly [readonly GridFilter[]]>()
+		const selects = createRecorder<readonly [ReadonlySet<string>]>()
+		const expands = createRecorder<readonly [ReadonlySet<string>]>()
+		const pages = createRecorder<readonly [number]>()
+		const clears = createRecorder<readonly []>()
+		this.#grid.emitter.on('write', writes.handler)
+		this.#grid.emitter.on('remove', removes.handler)
+		this.#grid.emitter.on('sort', sorts.handler)
+		this.#grid.emitter.on('filter', filters.handler)
+		this.#grid.emitter.on('select', selects.handler)
+		this.#grid.emitter.on('expand', expands.handler)
+		this.#grid.emitter.on('paginate', pages.handler)
+		this.#grid.emitter.on('clear', clears.handler)
+		try {
+			const code = readGridError(() => this.#dispatch(event, valid, before))
+			if (code !== 'NO_THROW') return 'refused'
+			if (
+				event === 'row-update' ||
+				event === 'row-replace' ||
+				event === 'row-move' ||
+				event === 'row-remove' ||
+				event === 'select' ||
+				event === 'expand'
+			) {
+				if (!valid) return 'rejected'
+				if (before === 'empty') return 'rejected'
+				if (event === 'row-move' && before === 'one-page') return 'ignored'
+				return 'applied'
+			}
+			if (event === 'sort-set') {
+				return sorts.count > 0 ? 'applied' : 'ignored'
+			}
+			if (event === 'sort-remove' || event === 'filter-clear') {
+				if (!valid) return 'rejected'
+				return filters.count > 0 || sorts.count > 0 ? 'applied' : 'ignored'
+			}
+			if (event === 'filter-exclude') {
+				return filters.count > 0 ? 'applied' : 'ignored'
+			}
+			if (event === 'page-move' || event === 'page-resize') {
+				return pages.count > 0 ? 'applied' : 'ignored'
+			}
+			if (event === 'clear') {
+				return clears.count > 0 ? 'applied' : 'ignored'
+			}
+			if (event === 'destroy') {
+				return before === 'destroyed' ? 'ignored' : 'applied'
+			}
+			return writes.count > 0 || removes.count > 0 ? 'applied' : 'ignored'
+		} finally {
+			this.#grid.emitter.off('write', writes.handler)
+			this.#grid.emitter.off('remove', removes.handler)
+			this.#grid.emitter.off('sort', sorts.handler)
+			this.#grid.emitter.off('filter', filters.handler)
+			this.#grid.emitter.off('select', selects.handler)
+			this.#grid.emitter.off('expand', expands.handler)
+			this.#grid.emitter.off('paginate', pages.handler)
+			this.#grid.emitter.off('clear', clears.handler)
+		}
+	}
+
+	destroy(): void {
+		this.#grid.destroy()
+	}
+
+	#dispatch(event: CoreGridEvent, valid: boolean, before: CoreGridState): void {
+		const invalidCellRow: GridRow = { id: '1', age: Number.NaN }
+		switch (event) {
+			case 'row-add':
+				this.#grid.rows.add(
+					valid ? { id: '9', name: 'Zoe', age: 25, active: true, status: 'live' } : invalidCellRow,
+				)
+				return
+			case 'row-update':
+				this.#grid.rows.update(valid ? { id: '1', name: 'Ada Updated' } : invalidCellRow)
+				return
+			case 'row-replace':
+				this.#grid.rows.replace(valid ? { id: '1', name: 'Ada Replaced' } : invalidCellRow)
+				return
+			case 'row-move':
+				this.#grid.rows.move(valid ? '1' : 'missing', 1)
+				return
+			case 'row-remove': {
+				const target =
+					before === 'first-page' || before === 'later-page' || before === 'filtered-empty'
+						? '2'
+						: '1'
+				this.#grid.rows.remove(valid ? target : 'missing')
+				return
+			}
+			case 'sort-set':
+				this.#grid.sort.set({ column: valid ? 'name' : 'missing', direction: 'ascending' })
+				return
+			case 'sort-remove':
+				this.#grid.sort.remove(valid ? 'name' : 'missing')
+				return
+			case 'filter-exclude':
+				this.#grid.filter.set(
+					valid
+						? { column: 'name', operator: 'contains', text: 'zzz' }
+						: { column: 'age', operator: 'contains', text: '3' },
+				)
+				return
+			case 'filter-clear':
+				this.#grid.filter.remove(valid ? 'name' : 'missing')
+				return
+			case 'select':
+				this.#grid.selection.toggle(valid ? '1' : 'missing')
+				return
+			case 'expand':
+				this.#grid.expansion.toggle(valid ? '1' : 'missing')
+				return
+			case 'page-move':
+				if (!valid) {
+					this.#grid.pagination.move(before === 'later-page' ? 99 : 0)
+					return
+				}
+				this.#grid.pagination.move(before === 'later-page' ? 1 : 2)
+				return
+			case 'page-resize':
+				this.#grid.pagination.resize(valid ? 2 : 1)
+				return
+			case 'clear':
+				this.#grid.clear()
+				return
+			case 'destroy':
+				this.#grid.destroy()
+		}
+	}
+}
+
+/** Opens a `TableCoreHarness` over the shared schema. */
+export function createTableCoreHarness(): TableCoreHarness {
+	return new TableCoreHarness()
+}
+
+/** Drives one `core` matrix subject against a fresh `TableCoreHarness` and returns its `MatrixCase`. */
+export function driveTableCoreCase(subject: MatrixSubject): MatrixCase {
+	const from = readCoreStateValue(String(subject.from))
+	const event = readCoreEventValue(String(subject.event))
+	const input = subject.input === 'invalid' ? 'invalid' : 'valid'
+	const harness = createTableCoreHarness()
+	try {
+		harness.arrange(from)
+		const outcome = harness.act(event, input)
+		return {
+			label: `core/${from}/${event}/${input}`,
+			subject,
+			observed: { to: harness.state, outcome },
+		}
+	} finally {
+		harness.destroy()
+	}
+}
+
+/** Collects observed `MatrixCase` entries for every `(from, event, input)` in the `core` model. */
+export function collectTableCoreCases(): readonly MatrixCase[] {
+	return CORE_GRID_STATES.flatMap((from) =>
+		CORE_GRID_EVENTS.flatMap((event) =>
+			CORE_GRID_GUARDS.map((guard) => driveTableCoreCase({ ...guard, from, event })),
+		),
+	)
+}
+
+/** Collects observed `MatrixCase` entries for every `(cell, operator, input)` in the `filter` model. */
+export function collectTableFilterCases(): readonly MatrixCase[] {
+	const columns = createGridSchema().columns
+	return COLUMN_CELLS.flatMap((cell) => {
+		const column = columns.find((entry) => entry.cell === cell)
+		if (column === undefined) throw new Error(`Missing fixture column for cell ${cell}`)
+		return FILTER_OPERATORS.flatMap((operator) =>
+			(['valid', 'invalid'] as const).map((input) => {
+				const filter = buildFilterProbe(column, operator, input === 'valid')
+				const outcome = admitsFilter(column, filter) ? 'admitted' : 'refused'
+				return {
+					label: `filter/${cell}/${operator}/${input}`,
+					subject: { surface: 'filter', cell, operator, input },
+					observed: { outcome },
+				}
+			}),
+		)
+	})
+}
+
+/** Builds typed `StateScenario` transitions covering sequential `Grid` manager lifecycles. */
+export function buildTableCoreScenarios(): ReadonlyArray<
+	StateScenario<CoreGridState, CoreGridEvent, TableCoreHarness>
+> {
+	return [
+		{
+			transition: {
+				name: 'empty admits one valid row into one-page',
+				from: 'empty',
+				event: 'row-add',
+				to: 'one-page',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'one-page admits a second row under limit 1 into first-page',
+				from: 'one-page',
+				event: 'row-add',
+				to: 'first-page',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'first-page moves to page two into later-page',
+				from: 'first-page',
+				event: 'page-move',
+				to: 'later-page',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'later-page clamps back to one-page when a row is removed',
+				from: 'later-page',
+				event: 'row-remove',
+				to: 'one-page',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'first-page enters filtered-empty when an excluding filter is applied',
+				from: 'first-page',
+				event: 'filter-exclude',
+				to: 'filtered-empty',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'filtered-empty returns to first-page when the active filter clears',
+				from: 'filtered-empty',
+				event: 'filter-clear',
+				to: 'first-page',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'later-page widens limit into one-page',
+				from: 'later-page',
+				event: 'page-resize',
+				to: 'one-page',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'later-page resets all axes into empty on clear',
+				from: 'later-page',
+				event: 'clear',
+				to: 'empty',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'one-page tears down into terminal destroyed',
+				from: 'one-page',
+				event: 'destroy',
+				to: 'destroyed',
+			},
+			arrange: (harness, from) => harness.arrange(from),
+			act: (harness, event) => {
+				harness.act(event, 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+	]
+}
+
+function buildFilterProbe(
+	column: GridColumn,
+	operator: FilterOperator,
+	valid: boolean,
+): GridFilter {
+	const oversized = 'x'.repeat(STRING_LIMIT + 1)
+	if (operator === 'contains') {
+		return { column: column.key, operator, text: valid ? 'a' : oversized }
+	}
+	if (operator === 'between') {
+		if (column.cell === 'number') {
+			return valid
+				? { column: column.key, operator, minimum: 30, maximum: 40 }
+				: { column: column.key, operator, minimum: '30', maximum: '40' }
+		}
+		return {
+			column: column.key,
+			operator,
+			minimum: valid ? 'a' : oversized,
+			maximum: valid ? 'z' : oversized,
+		}
+	}
+	const cell: ColumnCell = column.cell
+	switch (cell) {
+		case 'text':
+			return { column: column.key, operator, value: valid ? 'Ada' : 42 }
+		case 'number':
+			return { column: column.key, operator, value: valid ? 36 : '36' }
+		case 'flag':
+			return { column: column.key, operator, value: valid ? true : 'true' }
+		case 'choice':
+			return { column: column.key, operator, value: valid ? 'live' : 'missing' }
+	}
+}
+
+function readCoreStateValue(name: string): CoreGridState {
+	switch (name) {
+		case 'empty':
+		case 'one-page':
+		case 'first-page':
+		case 'later-page':
+		case 'filtered-empty':
+		case 'destroyed':
+			return name
+		default:
+			throw new Error(`Unknown core grid state: ${name}`)
+	}
+}
+
+function readCoreEventValue(name: string): CoreGridEvent {
+	switch (name) {
+		case 'row-add':
+		case 'row-update':
+		case 'row-replace':
+		case 'row-move':
+		case 'row-remove':
+		case 'sort-set':
+		case 'sort-remove':
+		case 'filter-exclude':
+		case 'filter-clear':
+		case 'select':
+		case 'expand':
+		case 'page-move':
+		case 'page-resize':
+		case 'clear':
+		case 'destroy':
+			return name
+		default:
+			throw new Error(`Unknown core grid event: ${name}`)
 	}
 }
