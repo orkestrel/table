@@ -1,8 +1,13 @@
 import { COLUMN_CELLS } from '@src/core'
 import {
+	appendMatrixConflict,
 	createTeardown,
+	dropMatrixRow,
 	executeScenarios,
 	filterMatrixDistinct,
+	filterMatrixRows,
+	replaceMatrixOutcome,
+	replaceMatrixWhy,
 	scanMatrix,
 	scanMatrixCases,
 	scanMatrixIdle,
@@ -27,21 +32,19 @@ import {
 } from './setup.js'
 import {
 	BINDING_TRANSITION_OPTIONS,
-	conflictTableMatrixRow,
 	CORE_TRANSITION_OPTIONS,
-	createSinkTableMatrix,
-	createSpokenFaultTableMatrix,
-	createUnreachableTableMatrix,
-	dropTableMatrixRow,
-	filterTableMatrixSurface,
 	readTableMatrix,
 	TABLE_MATRIX_SPOKEN,
 } from './setupServer.js'
 
 describe('table decision matrix', () => {
 	const matrix = readTableMatrix()
-	const coreMatrix = filterTableMatrixSurface(matrix, 'core')
-	const browserMatrix = filterTableMatrixSurface(matrix, 'browser')
+	const coreMatrix = filterMatrixRows(matrix, (row) =>
+		row.checks.some((check) => check.field === 'surface' && check.value === 'core'),
+	)
+	const browserMatrix = filterMatrixRows(matrix, (row) =>
+		row.checks.some((check) => check.field === 'surface' && check.value === 'browser'),
+	)
 	const coreCases = collectTableCoreCases()
 	const filterCases = collectTableFilterCases()
 	const nodeCases = [...coreCases, ...filterCases]
@@ -103,7 +106,9 @@ describe('table decision matrix', () => {
 
 describe('planted negative controls', () => {
 	const matrix = readTableMatrix()
-	const coreMatrix = filterTableMatrixSurface(matrix, 'core')
+	const coreMatrix = filterMatrixRows(matrix, (row) =>
+		row.checks.some((check) => check.field === 'surface' && check.value === 'core'),
+	)
 	const coreCases = collectTableCoreCases()
 	const filterCases = collectTableFilterCases()
 	const allSubjects = [
@@ -113,7 +118,7 @@ describe('planted negative controls', () => {
 	]
 
 	it('catches a dropped transition row as a missing state-event cell', () => {
-		const dropped = dropTableMatrixRow(coreMatrix, 'table-1')
+		const dropped = dropMatrixRow(coreMatrix, 'table-1')
 		const findings = scanMatrixTransitions(dropped, CORE_TRANSITION_OPTIONS)
 
 		expect(findings.some((finding) => finding.detail.includes('missing transition cell'))).toBe(
@@ -122,21 +127,24 @@ describe('planted negative controls', () => {
 	})
 
 	it('catches an overlapping conflicting outcome row through scanMatrix', () => {
-		const conflicted = conflictTableMatrixRow(matrix, 'table-1', 'outcome', 'refused')
+		const conflicted = appendMatrixConflict(matrix, 'table-1', 'outcome', 'refused', 'table-9999')
 		const findings = scanMatrix(conflicted)
 
 		expect(findings.some((finding) => finding.rule === 'conflict')).toBe(true)
 	})
 
 	it('catches a non-terminal sink and an unreachable state through scanMatrixTransitions', () => {
-		const sinkFindings = scanMatrixTransitions(
-			createSinkTableMatrix(coreMatrix),
-			CORE_TRANSITION_OPTIONS,
-		)
-		const unreachableFindings = scanMatrixTransitions(
-			createUnreachableTableMatrix(coreMatrix),
-			CORE_TRANSITION_OPTIONS,
-		)
+		const sinkMatrix = [
+			'table-40',
+			'table-42',
+			'table-43',
+			'table-45',
+			'table-46',
+			'table-47',
+		].reduce((acc, id) => replaceMatrixOutcome(acc, id, 'to', 'later-page'), coreMatrix)
+		const unreachableMatrix = replaceMatrixOutcome(coreMatrix, 'table-32', 'to', 'first-page')
+		const sinkFindings = scanMatrixTransitions(sinkMatrix, CORE_TRANSITION_OPTIONS)
+		const unreachableFindings = scanMatrixTransitions(unreachableMatrix, CORE_TRANSITION_OPTIONS)
 
 		expect(sinkFindings.some((finding) => finding.detail.includes('no outgoing exit'))).toBe(true)
 		expect(
@@ -177,7 +185,11 @@ describe('planted negative controls', () => {
 	})
 
 	it('catches ungrounded prose concepts through scanMatrixSpoken', () => {
-		const faulted = createSpokenFaultTableMatrix(matrix)
+		const faulted = replaceMatrixWhy(
+			matrix,
+			'table-1',
+			'Admits authored row without ownership check.',
+		)
 		const findings = scanMatrixSpoken(faulted, TABLE_MATRIX_SPOKEN)
 
 		expect(findings.some((finding) => finding.id === 'table-1')).toBe(true)
