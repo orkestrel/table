@@ -1,13 +1,62 @@
-import type { Emitter } from '@orkestrel/emitter'
-import type { FilterManagerInterface, GridEventMap, GridFilter, GridSchema } from '../types.js'
-import { isArray } from '@orkestrel/contract'
+import type { EmitterInterface } from '@orkestrel/emitter'
+import type {
+	FilterManagerInterface,
+	FilterManagerOptions,
+	GridEventMap,
+	GridFilter,
+	GridSchema,
+} from '../types.js'
+import {
+	INTRINSICS,
+	isArray,
+	isFunction,
+	isUndefined,
+	notOf,
+	pinMembers,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
+import { ownGridSchema } from '../cloners.js'
 import { GridError } from '../errors.js'
 import { admitsFilter, extractColumn, matchesTerms, mergeTerms, removeTerms } from '../helpers.js'
+import { isGridEmitter } from '../validators.js'
 
-/** Manages the filters one grid applies with and-only composition. */
+/**
+ * Manages the filters one grid applies with and-only composition.
+ *
+ * @example
+ * ```ts
+ * import type { GridEventMap, GridFilter } from '@orkestrel/table'
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import { FilterManager } from '@orkestrel/table'
+ *
+ * const state: { filters: readonly GridFilter[] } = { filters: [] }
+ * const manager = new FilterManager({
+ * 	schema: { key: 'id', columns: [{ key: 'id', cell: 'text' }] },
+ * 	emitter: createEmitter<GridEventMap>(),
+ * 	gate: () => undefined,
+ * 	read: () => state.filters,
+ * 	write: (next) => {
+ * 		state.filters = next
+ * 	},
+ * 	clamp: () => undefined,
+ * })
+ * manager.set({ column: 'id', operator: 'contains', text: 'a' })
+ * manager.filters() // [{ column: 'id', operator: 'contains', text: 'a' }]
+ * ```
+ */
 export class FilterManager implements FilterManagerInterface {
+	static readonly #fields = INTRINSICS.freeze({
+		schema: requiredOption(notOf(isUndefined), { normalize: ownGridSchema }),
+		emitter: requiredOption(isGridEmitter),
+		gate: requiredOption(isFunction),
+		read: requiredOption(FilterManager.#isRead),
+		write: requiredOption(isFunction),
+		clamp: requiredOption(FilterManager.#isClamp),
+	})
+
 	readonly #schema: GridSchema
-	readonly #emitter: Emitter<GridEventMap>
+	readonly #emitter: EmitterInterface<GridEventMap>
 	readonly #gate: () => void
 	readonly #read: () => readonly GridFilter[]
 	readonly #write: (filters: readonly GridFilter[]) => void
@@ -16,27 +65,16 @@ export class FilterManager implements FilterManagerInterface {
 	/**
 	 * Creates a filter manager over one grid's private filter store.
 	 *
-	 * @param schema - The grid schema.
-	 * @param emitter - The grid's event emitter.
-	 * @param gate - The grid lifecycle gate.
-	 * @param read - A read of the current filters.
-	 * @param write - The filter commit boundary.
-	 * @param clamp - The pagination clamp commit after a filter commit.
+	 * @param options - The grid schema, emitter, lifecycle gate, filter store callbacks, and clamp callback.
 	 */
-	constructor(
-		schema: GridSchema,
-		emitter: Emitter<GridEventMap>,
-		gate: () => void,
-		read: () => readonly GridFilter[],
-		write: (filters: readonly GridFilter[]) => void,
-		clamp: () => number | undefined,
-	) {
-		this.#schema = schema
-		this.#emitter = emitter
-		this.#gate = gate
-		this.#read = read
-		this.#write = write
-		this.#clamp = clamp
+	constructor(options: FilterManagerOptions) {
+		const resolved = resolveOptionFields(options, FilterManager.#fields, { door: 'FilterManager' })
+		this.#schema = resolved.schema
+		this.#emitter = resolved.emitter
+		this.#gate = resolved.gate
+		this.#read = resolved.read
+		this.#write = resolved.write
+		this.#clamp = resolved.clamp
 	}
 
 	/** Finds one column's filter. */
@@ -122,5 +160,17 @@ export class FilterManager implements FilterManagerInterface {
 			return left.minimum === right.minimum && left.maximum === right.maximum
 		}
 		return left.operator === 'equals' && right.operator === 'equals' && left.value === right.value
+	}
+
+	static #isRead(value: unknown): value is () => readonly GridFilter[] {
+		return isFunction(value)
+	}
+
+	static #isClamp(value: unknown): value is () => number | undefined {
+		return isFunction(value)
+	}
+
+	static {
+		pinMembers(FilterManager.prototype, 'FilterManager')
 	}
 }

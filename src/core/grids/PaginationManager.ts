@@ -1,12 +1,72 @@
-import { isFiniteNumber } from '@orkestrel/contract'
-import type { Emitter } from '@orkestrel/emitter'
-import type { PaginationManagerInterface, GridEventMap, GridKey } from '../types.js'
+import type { EmitterInterface } from '@orkestrel/emitter'
+import type {
+	GridEventMap,
+	GridKey,
+	PaginationManagerInterface,
+	PaginationManagerOptions,
+} from '../types.js'
+import {
+	groupOption,
+	INTRINSICS,
+	isFiniteNumber,
+	isFunction,
+	pinMembers,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
+import { isGridEmitter } from '../validators.js'
 
-/** Manages the page arithmetic over one grid's filtered rows. */
+/**
+ * Manages the page arithmetic over one grid's filtered rows.
+ *
+ * @example
+ * ```ts
+ * import type { GridEventMap } from '@orkestrel/table'
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import { PaginationManager } from '@orkestrel/table'
+ *
+ * const state: { page: number; limit: number | undefined } = { page: 1, limit: 2 }
+ * const manager = new PaginationManager({
+ * 	emitter: createEmitter<GridEventMap>(),
+ * 	gate: () => undefined,
+ * 	total: () => 4,
+ * 	keys: () => ['1', '2', '3', '4'],
+ * 	page: {
+ * 		read: () => state.page,
+ * 		write: (next) => {
+ * 			state.page = next
+ * 		},
+ * 	},
+ * 	limit: {
+ * 		read: () => state.limit,
+ * 		write: (next) => {
+ * 			state.limit = next
+ * 		},
+ * 	},
+ * })
+ * manager.move(2)
+ * manager.page // 2
+ * ```
+ */
 export class PaginationManager implements PaginationManagerInterface {
-	readonly #emitter: Emitter<GridEventMap>
+	static readonly #fields = INTRINSICS.freeze({
+		emitter: requiredOption(isGridEmitter),
+		gate: requiredOption(isFunction),
+		total: requiredOption(PaginationManager.#isTotal),
+		keys: requiredOption(PaginationManager.#isKeys),
+		page: groupOption({
+			read: requiredOption(PaginationManager.#isReadPage),
+			write: requiredOption(isFunction),
+		}),
+		limit: groupOption({
+			read: requiredOption(PaginationManager.#isReadLimit),
+			write: requiredOption(isFunction),
+		}),
+	})
+
+	readonly #emitter: EmitterInterface<GridEventMap>
 	readonly #gate: () => void
-	readonly #rows: () => number
+	readonly #total: () => number
 	readonly #keys: () => readonly GridKey[]
 	readonly #readPage: () => number
 	readonly #writePage: (page: number) => void
@@ -16,33 +76,20 @@ export class PaginationManager implements PaginationManagerInterface {
 	/**
 	 * Creates a pagination manager over one grid's private stores.
 	 *
-	 * @param emitter - The grid's event emitter.
-	 * @param gate - The grid lifecycle gate.
-	 * @param rows - A read of the filtered row count.
-	 * @param keys - A read of the filtered rows' keys, in the order the sort gives them.
-	 * @param readPage - A read of the current page.
-	 * @param writePage - The page commit boundary.
-	 * @param readLimit - A read of the current page size.
-	 * @param writeLimit - The page-size commit boundary.
+	 * @param options - The emitter, lifecycle gate, row-count reader, ordered-key reader, and grouped page and limit callbacks.
 	 */
-	constructor(
-		emitter: Emitter<GridEventMap>,
-		gate: () => void,
-		rows: () => number,
-		keys: () => readonly GridKey[],
-		readPage: () => number,
-		writePage: (page: number) => void,
-		readLimit: () => number | undefined,
-		writeLimit: (limit: number | undefined) => void,
-	) {
-		this.#emitter = emitter
-		this.#gate = gate
-		this.#rows = rows
-		this.#keys = keys
-		this.#readPage = readPage
-		this.#writePage = writePage
-		this.#readLimit = readLimit
-		this.#writeLimit = writeLimit
+	constructor(options: PaginationManagerOptions) {
+		const resolved = resolveOptionFields(options, PaginationManager.#fields, {
+			door: 'PaginationManager',
+		})
+		this.#emitter = resolved.emitter
+		this.#gate = resolved.gate
+		this.#total = resolved.total
+		this.#keys = resolved.keys
+		this.#readPage = resolved.page.read
+		this.#writePage = resolved.page.write
+		this.#readLimit = resolved.limit.read
+		this.#writeLimit = resolved.limit.write
 
 		const limit = this.#readLimit()
 		if (limit !== undefined) this.#writeLimit(this.#normalize(limit))
@@ -67,7 +114,7 @@ export class PaginationManager implements PaginationManagerInterface {
 	/** Returns the number of pages filled by the filtered rows. */
 	get count(): number {
 		const limit = this.#readLimit()
-		return limit === undefined ? 1 : Math.max(1, Math.ceil(this.#rows() / limit))
+		return limit === undefined ? 1 : Math.max(1, Math.ceil(this.#total() / limit))
 	}
 
 	/** Shows another page, clamped to the pages that exist. */
@@ -109,5 +156,25 @@ export class PaginationManager implements PaginationManagerInterface {
 
 	#normalize(value: number): number {
 		return isFiniteNumber(value) ? Math.max(1, Math.trunc(value)) : 1
+	}
+
+	static #isTotal(value: unknown): value is () => number {
+		return isFunction(value)
+	}
+
+	static #isKeys(value: unknown): value is () => readonly GridKey[] {
+		return isFunction(value)
+	}
+
+	static #isReadPage(value: unknown): value is () => number {
+		return isFunction(value)
+	}
+
+	static #isReadLimit(value: unknown): value is () => number | undefined {
+		return isFunction(value)
+	}
+
+	static {
+		pinMembers(PaginationManager.prototype, 'PaginationManager')
 	}
 }

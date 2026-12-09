@@ -1,26 +1,33 @@
 import type { GridEventMap, GridKey } from '@src/core'
-import { Emitter } from '@orkestrel/emitter'
+import { ContractError } from '@orkestrel/contract'
+import { createEmitter } from '@orkestrel/emitter'
 import { createRecorder } from '@orkestrel/test'
+import { KeyManager } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { KeyManager } from '../../../../src/core/grids/KeyManager.js'
-import { KeyStore } from '../../../setup.js'
+import {
+	createPartialEmitterStub,
+	KeyStore,
+	noopCallback,
+	readEmptyArray,
+	readEmptyKeySet,
+} from '../../../setup.js'
 
 const rows: readonly GridKey[] = ['1', '2', '3']
 
 describe('KeyManager', () => {
 	it('applies the 0/1/N forms over the keys a caller may address', () => {
-		const emitter = new Emitter<GridEventMap>()
+		const emitter = createEmitter<GridEventMap>()
 		const held = new KeyStore()
-		const keys = new KeyManager(
+		const keys = new KeyManager({
 			emitter,
-			'select',
-			() => undefined,
-			() => rows,
-			() => held.keys,
-			(next) => {
+			event: 'select',
+			gate: () => undefined,
+			keys: () => rows,
+			read: () => held.keys,
+			write: (next) => {
 				held.keys = next
 			},
-		)
+		})
 
 		expect(keys.change('1', () => true)).toBe(true)
 		expect(keys.change(['2', '3'], () => true)).toBe(true)
@@ -29,40 +36,40 @@ describe('KeyManager', () => {
 	})
 
 	it('refuses a batch naming an unknown key without moving the set', () => {
-		const emitter = new Emitter<GridEventMap>()
+		const emitter = createEmitter<GridEventMap>()
 		const held = new KeyStore(['1'])
-		const keys = new KeyManager(
+		const keys = new KeyManager({
 			emitter,
-			'expand',
-			() => undefined,
-			() => rows,
-			() => held.keys,
-			(next) => {
+			event: 'expand',
+			gate: () => undefined,
+			keys: () => rows,
+			read: () => held.keys,
+			write: (next) => {
 				held.keys = next
 			},
-		)
+		})
 
 		expect(keys.change(['2', 'missing'], () => true)).toBe(false)
 		expect([...keys.keys]).toStrictEqual(['1'])
 	})
 
 	it('announces its own event only when the set moves', () => {
-		const emitter = new Emitter<GridEventMap>()
+		const emitter = createEmitter<GridEventMap>()
 		const expansions = createRecorder<GridEventMap['expand']>()
 		const selections = createRecorder<GridEventMap['select']>()
 		emitter.on('expand', expansions.handler)
 		emitter.on('select', selections.handler)
 		const held = new KeyStore()
-		const keys = new KeyManager(
+		const keys = new KeyManager({
 			emitter,
-			'expand',
-			() => undefined,
-			() => rows,
-			() => held.keys,
-			(next) => {
+			event: 'expand',
+			gate: () => undefined,
+			keys: () => rows,
+			read: () => held.keys,
+			write: (next) => {
 				held.keys = next
 			},
-		)
+		})
 
 		keys.change('1', () => true)
 		keys.change('1', () => true)
@@ -72,34 +79,71 @@ describe('KeyManager', () => {
 	})
 
 	it('hands back an owned key set and passes the gate throw through', () => {
-		const emitter = new Emitter<GridEventMap>()
+		const emitter = createEmitter<GridEventMap>()
 		const held = new KeyStore(['1'])
-		const open = new KeyManager(
+		const open = new KeyManager({
 			emitter,
-			'select',
-			() => undefined,
-			() => rows,
-			() => held.keys,
-			(next) => {
+			event: 'select',
+			gate: () => undefined,
+			keys: () => rows,
+			read: () => held.keys,
+			write: (next) => {
 				held.keys = next
 			},
-		)
-		const closed = new KeyManager(
+		})
+		const closed = new KeyManager({
 			emitter,
-			'select',
-			() => {
+			event: 'select',
+			gate: () => {
 				throw new Error('gated')
 			},
-			() => rows,
-			() => held.keys,
-			(next) => {
+			keys: () => rows,
+			read: () => held.keys,
+			write: (next) => {
 				held.keys = next
 			},
-		)
+		})
 
 		expect(open.keys).not.toBe(held.keys)
 		expect([...open.keys]).toStrictEqual(['1'])
 		expect(() => closed.change('2', () => true)).toThrow('gated')
 		expect([...open.keys]).toStrictEqual(['1'])
+	})
+
+	it('refuses malformed options, unknown keys, symbol keys, and legacy positional calls with ContractError', () => {
+		const emitter = createEmitter<GridEventMap>()
+		const base = {
+			emitter,
+			event: 'select',
+			gate: noopCallback,
+			keys: readEmptyArray,
+			read: readEmptyKeySet,
+			write: noopCallback,
+		}
+		const invalidOptions: readonly unknown[] = [
+			null,
+			{ ...base, extra: true },
+			{ ...base, [Symbol('extra')]: true },
+			{ ...base, emitter: createPartialEmitterStub() },
+			{ ...base, event: 'sort' },
+			{ ...base, keys: 'not-a-function' },
+		]
+
+		for (const candidate of invalidOptions) {
+			expect(() => Reflect.construct(KeyManager, [candidate])).toThrow(ContractError)
+		}
+		expect(() =>
+			Reflect.construct(KeyManager, [
+				emitter,
+				'select',
+				() => undefined,
+				() => rows,
+				() => new Set<GridKey>(),
+				() => undefined,
+			]),
+		).toThrow(ContractError)
+		expect(Object.getOwnPropertyDescriptor(KeyManager.prototype, 'change')?.configurable).toBe(
+			false,
+		)
 	})
 })

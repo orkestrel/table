@@ -17,18 +17,17 @@ import type {
 	GridRow,
 	GridSchema,
 } from './types.js'
-import { attempt } from '@orkestrel/contract'
+import { pickDefined } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
-import { cloneRow, cloneGridSchema } from './cloners.js'
-import { isGridError, GridError } from './errors.js'
-import { auditGrid, extractGridKey, filterGridRows, sortGridRows } from './helpers.js'
+import { cloneRow, ownGridSchema } from './cloners.js'
+import { GridError } from './errors.js'
+import { extractGridKey, filterGridRows, sortGridRows } from './helpers.js'
 import { ExpansionManager } from './grids/ExpansionManager.js'
 import { FilterManager } from './grids/FilterManager.js'
 import { PaginationManager } from './grids/PaginationManager.js'
 import { RowManager } from './grids/RowManager.js'
 import { SelectionManager } from './grids/SelectionManager.js'
 import { SortManager } from './grids/SortManager.js'
-import { isStructuralGridSchema } from './validators.js'
 
 /**
  * Holds a schema, its rows, and the lens through which they are read, implementing
@@ -64,25 +63,7 @@ export class Grid implements GridInterface {
 	 *   identity is unusable or repeated, and `CELL` when a seeded cell is invalid.
 	 */
 	constructor(schema: GridSchema, options?: GridOptions) {
-		const unusable = 'The schema is not a grid schema'
-		const owned = isStructuralGridSchema(schema)
-			? attempt(() => cloneGridSchema(schema))
-			: undefined
-		if (owned !== undefined && !owned.success && isGridError(owned.error)) throw owned.error
-		if (owned === undefined || !owned.success) {
-			throw new GridError('SCHEMA', `The grid schema is unusable: ${unusable}`, {
-				problems: [unusable],
-			})
-		}
-
-		const problems = isStructuralGridSchema(owned.value) ? auditGrid(owned.value) : [unusable]
-		if (problems.length > 0) {
-			throw new GridError('SCHEMA', `The grid schema is unusable: ${problems.join('; ')}`, {
-				problems: [...problems],
-			})
-		}
-
-		this.#schema = owned.value
+		this.#schema = ownGridSchema(schema)
 		this.#comparators =
 			options?.comparators === undefined ? undefined : Object.freeze({ ...options.comparators })
 		this.#matchers =
@@ -93,69 +74,73 @@ export class Grid implements GridInterface {
 			...(options?.error === undefined ? {} : { error: options.error }),
 		})
 
-		this.#selection = new SelectionManager(
-			this.#emitter,
-			() => this.#gate(),
-			() => this.#keys(),
-			() => this.#selected,
-			(keys) => {
+		this.#selection = new SelectionManager({
+			emitter: this.#emitter,
+			gate: () => this.#gate(),
+			keys: () => this.#keys(),
+			read: () => this.#selected,
+			write: (keys) => {
 				this.#selected = keys
 			},
-		)
-		this.#expansion = new ExpansionManager(
-			this.#emitter,
-			() => this.#gate(),
-			() => this.#keys(),
-			() => this.#expanded,
-			(keys) => {
+		})
+		this.#expansion = new ExpansionManager({
+			emitter: this.#emitter,
+			gate: () => this.#gate(),
+			keys: () => this.#keys(),
+			read: () => this.#expanded,
+			write: (keys) => {
 				this.#expanded = keys
 			},
-		)
-		this.#pagination = new PaginationManager(
-			this.#emitter,
-			() => this.#gate(),
-			() => this.count,
-			() => this.#orderedKeys(),
-			() => this.#page,
-			(page) => {
-				this.#page = page
+		})
+		this.#pagination = new PaginationManager({
+			emitter: this.#emitter,
+			gate: () => this.#gate(),
+			total: () => this.count,
+			keys: () => this.#orderedKeys(),
+			page: {
+				read: () => this.#page,
+				write: (page) => {
+					this.#page = page
+				},
 			},
-			() => this.#limit,
-			(limit) => {
-				this.#limit = limit
+			limit: {
+				read: () => this.#limit,
+				write: (limit) => {
+					this.#limit = limit
+				},
 			},
-		)
+		})
 		this.#initialLimit = this.#limit
-		this.#sort = new SortManager(
-			this.#schema,
-			this.#emitter,
-			() => this.#gate(),
-			() => this.#orderStore,
-			(orders) => {
+		this.#sort = new SortManager({
+			schema: this.#schema,
+			emitter: this.#emitter,
+			gate: () => this.#gate(),
+			read: () => this.#orderStore,
+			write: (orders) => {
 				this.#orderStore = orders
 			},
-		)
-		this.#filter = new FilterManager(
-			this.#schema,
-			this.#emitter,
-			() => this.#gate(),
-			() => this.#filterStore,
-			(filters) => {
+		})
+		this.#filter = new FilterManager({
+			schema: this.#schema,
+			emitter: this.#emitter,
+			gate: () => this.#gate(),
+			read: () => this.#filterStore,
+			write: (filters) => {
 				this.#filterStore = filters
 			},
-			() => this.#clamp(),
-		)
-		this.#rows = new RowManager(
-			this.#schema,
-			this.#emitter,
-			() => this.#gate(),
-			() => this.#rowStore,
-			(rows) => {
+			clamp: () => this.#clamp(),
+		})
+		this.#rows = new RowManager({
+			schema: this.#schema,
+			emitter: this.#emitter,
+			gate: () => this.#gate(),
+			read: () => this.#rowStore,
+			write: (rows) => {
 				this.#rowStore = rows
 			},
-			(removed, announce) => this.#settle(removed, announce),
-			options?.rows,
-		)
+			settle: (removed, announce) => this.#settle(removed, announce),
+			...pickDefined({ rows: options?.rows }),
+		})
 	}
 
 	/** Holds the grid's event emitter. */

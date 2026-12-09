@@ -1,4 +1,5 @@
 import type { GridSchema } from '@src/core'
+import { createEmitter } from '@orkestrel/emitter'
 import {
 	COLUMN_CELLS,
 	COLUMN_LIMIT,
@@ -7,6 +8,7 @@ import {
 	isColumnChoice,
 	isGridCell,
 	isGridColumn,
+	isGridEmitter,
 	isGridRow,
 	isGridSchema,
 	isStructuralGridSchema,
@@ -16,9 +18,11 @@ import {
 import {
 	createChoiceBudgetSchema,
 	createColumnBudgetSchema,
+	createCompleteEmitterStub,
 	createDeepMetadata,
 	createGridRows,
 	createGridSchema,
+	createPartialEmitterStub,
 } from '../../setup.js'
 import { createHostileValues } from '@orkestrel/test'
 import { CHOICE_LIMIT, attempt } from '@orkestrel/contract'
@@ -72,6 +76,25 @@ describe('grid structural guards', () => {
 
 		expect(isGridRow(row)).toBe(true)
 		expect(isGridRow(symbolRow)).toBe(false)
+	})
+
+	it('validates all eight EmitterInterface members without throwing on hostile inputs', () => {
+		const complete = createCompleteEmitterStub()
+		const throwing = Object.defineProperty({}, 'destroyed', {
+			enumerable: true,
+			get() {
+				throw new Error('hostile emitter')
+			},
+		})
+
+		expect(isGridEmitter(createEmitter())).toBe(true)
+		expect(isGridEmitter(complete)).toBe(true)
+		expect(isGridEmitter(createPartialEmitterStub())).toBe(false)
+		expect(isGridEmitter({ ...complete, destroyed: 'false' })).toBe(false)
+		expect(isGridEmitter({ ...complete, clear: undefined })).toBe(false)
+		expect(isGridEmitter(null)).toBe(false)
+		expect(isGridEmitter('emitter')).toBe(false)
+		expect(isGridEmitter(throwing)).toBe(false)
 	})
 
 	it('accepts only semantically sound schemas that their parser accepts', () => {

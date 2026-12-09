@@ -1,43 +1,71 @@
-import type { Emitter } from '@orkestrel/emitter'
-import type { GridEventMap, GridKey } from '../types.js'
+import type { EmitterInterface } from '@orkestrel/emitter'
+import type { GridEventMap, GridKey, KeyManagerInterface, KeyManagerOptions } from '../types.js'
+import {
+	INTRINSICS,
+	isFunction,
+	pinMembers,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
 import { computeKeys } from '../helpers.js'
+import { isGridEmitter } from '../validators.js'
 
-/** Manages the key set one grid axis holds, and the event it announces when that set moves. */
-export class KeyManager {
-	readonly #emitter: Emitter<GridEventMap>
+/**
+ * Manages the key set one grid axis holds, and announces moves on its configured event.
+ *
+ * @example
+ * ```ts
+ * import type { GridEventMap, GridKey } from '@orkestrel/table'
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import { KeyManager } from '@orkestrel/table'
+ *
+ * const state: { held: ReadonlySet<GridKey> } = { held: new Set() }
+ * const manager = new KeyManager({
+ * 	emitter: createEmitter<GridEventMap>(),
+ * 	event: 'select',
+ * 	gate: () => undefined,
+ * 	keys: () => ['1'],
+ * 	read: () => state.held,
+ * 	write: (next) => {
+ * 		state.held = next
+ * 	},
+ * })
+ * manager.change('1', () => true) // true
+ * ```
+ */
+export class KeyManager implements KeyManagerInterface {
+	static readonly #fields = INTRINSICS.freeze({
+		emitter: requiredOption(isGridEmitter),
+		event: requiredOption(KeyManager.#isEvent),
+		gate: requiredOption(isFunction),
+		keys: requiredOption(KeyManager.#isKeys),
+		read: requiredOption(KeyManager.#isRead),
+		write: requiredOption(isFunction),
+	})
+
+	readonly #emitter: EmitterInterface<GridEventMap>
 	readonly #event: 'select' | 'expand'
 	readonly #gate: () => void
-	readonly #rows: () => readonly GridKey[]
+	readonly #keys: () => readonly GridKey[]
 	readonly #read: () => ReadonlySet<GridKey>
 	readonly #write: (keys: ReadonlySet<GridKey>) => void
 
 	/**
 	 * Creates a key-set shell over one grid's private store.
 	 *
-	 * @param emitter - The grid's event emitter.
-	 * @param event - The event this axis announces when its key set moves.
-	 * @param gate - The grid lifecycle gate.
-	 * @param rows - A read of every row key.
-	 * @param read - A read of the held keys.
-	 * @param write - The held-key commit boundary.
+	 * @param options - The axis event, emitter, lifecycle gate, row-key reader, and backing store callbacks.
 	 */
-	constructor(
-		emitter: Emitter<GridEventMap>,
-		event: 'select' | 'expand',
-		gate: () => void,
-		rows: () => readonly GridKey[],
-		read: () => ReadonlySet<GridKey>,
-		write: (keys: ReadonlySet<GridKey>) => void,
-	) {
-		this.#emitter = emitter
-		this.#event = event
-		this.#gate = gate
-		this.#rows = rows
-		this.#read = read
-		this.#write = write
+	constructor(options: KeyManagerOptions) {
+		const resolved = resolveOptionFields(options, KeyManager.#fields, { door: 'KeyManager' })
+		this.#emitter = resolved.emitter
+		this.#event = resolved.event
+		this.#gate = resolved.gate
+		this.#keys = resolved.keys
+		this.#read = resolved.read
+		this.#write = resolved.write
 	}
 
-	/** Returns the keys held. */
+	/** Holds an owned copy of the keys held on this axis. */
 	get keys(): ReadonlySet<GridKey> {
 		return new Set(this.#read())
 	}
@@ -45,18 +73,39 @@ export class KeyManager {
 	/**
 	 * Applies one atomic 0/1/N membership change, announcing it only when the set moves.
 	 *
-	 * @param input - Every known key, one key, or a key list.
+	 * @param input - Every known key when set to the `undefined` value, one key, or a key list.
 	 * @param include - Decides the next membership from each key's membership at that step.
-	 * @returns `undefined` for the no-argument form, `false` when any requested key names no row
-	 *   the grid holds, and `true` otherwise.
+	 * @returns The `undefined` value when the `input` argument is the `undefined` value, the
+	 *   `false` value when any requested key names no row the grid holds, and the `true` value
+	 *   otherwise.
+	 *
+	 * @example
+	 * ```ts
+	 * import type { GridEventMap, GridKey } from '@orkestrel/table'
+	 * import { createEmitter } from '@orkestrel/emitter'
+	 * import { KeyManager } from '@orkestrel/table'
+	 *
+	 * const state: { held: ReadonlySet<GridKey> } = { held: new Set() }
+	 * const manager = new KeyManager({
+	 * 	emitter: createEmitter<GridEventMap>(),
+	 * 	event: 'select',
+	 * 	gate: () => undefined,
+	 * 	keys: () => ['1'],
+	 * 	read: () => state.held,
+	 * 	write: (next) => {
+	 * 		state.held = next
+	 * 	},
+	 * })
+	 * manager.change('1', () => true) // true
+	 * ```
 	 */
 	change(
 		input: GridKey | readonly GridKey[] | undefined,
 		include: (included: boolean) => boolean,
-	): void | boolean {
+	): boolean | undefined {
 		this.#gate()
 		const previous = this.#read()
-		const next = computeKeys(this.#rows(), previous, input, include)
+		const next = computeKeys(this.#keys(), previous, input, include)
 		if (next === undefined) return false
 		if (next !== previous) {
 			this.#write(next)
@@ -64,5 +113,21 @@ export class KeyManager {
 		}
 
 		return input === undefined ? undefined : true
+	}
+
+	static #isEvent(value: unknown): value is 'select' | 'expand' {
+		return value === 'select' || value === 'expand'
+	}
+
+	static #isKeys(value: unknown): value is () => readonly GridKey[] {
+		return isFunction(value)
+	}
+
+	static #isRead(value: unknown): value is () => ReadonlySet<GridKey> {
+		return isFunction(value)
+	}
+
+	static {
+		pinMembers(KeyManager.prototype, 'KeyManager')
 	}
 }

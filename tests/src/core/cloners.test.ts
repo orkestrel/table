@@ -1,6 +1,6 @@
 import type { GridSchema } from '@src/core'
 import { attempt } from '@orkestrel/contract'
-import { cloneRow, cloneGridSchema, isGridError } from '@src/core'
+import { cloneRow, cloneGridSchema, isGridError, ownGridSchema } from '@src/core'
 import { createAccessorSchema, createGridSchema } from '../../setup.js'
 import { describe, expect, it } from 'vitest'
 
@@ -68,5 +68,32 @@ describe('grid cloners', () => {
 		expect(isGridError(error)).toBe(true)
 		expect(isGridError(error) ? error.code : undefined).toBe('SCHEMA')
 		expect(isGridError(error) ? error.context?.column : undefined).toBe('id')
+	})
+
+	it('owns, freezes, and audits a valid schema without holding reachable symbol cache state', () => {
+		const schema: GridSchema = { key: 'id', columns: [{ cell: 'text', key: 'id' }] }
+		const owned = ownGridSchema(schema)
+
+		expect(Object.getOwnPropertySymbols(ownGridSchema)).toStrictEqual([])
+		expect(owned).toStrictEqual({ key: 'id', columns: [{ cell: 'text', key: 'id' }] })
+		expect(owned).not.toBe(schema)
+		expect(Object.isFrozen(owned)).toBe(true)
+		expect(Object.isFrozen(owned.columns)).toBe(true)
+		expect(Object.isFrozen(owned.columns[0])).toBe(true)
+	})
+
+	it('refuses invalid and caller-frozen invalid schemas with a schema-coded GridError', () => {
+		const frozenInvalid = Object.freeze({ columns: Object.freeze([]) })
+		const missingKey = Object.freeze({
+			key: 'missing',
+			columns: Object.freeze([Object.freeze({ cell: 'text', key: 'id' })]),
+		})
+
+		for (const candidate of ['bad', { columns: [] }, frozenInvalid, missingKey]) {
+			const outcome = attempt(() => ownGridSchema(candidate))
+			const error = outcome.success ? undefined : outcome.error
+			expect(isGridError(error)).toBe(true)
+			expect(isGridError(error) ? error.code : undefined).toBe('SCHEMA')
+		}
 	})
 })

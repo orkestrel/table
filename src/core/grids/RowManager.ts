@@ -1,15 +1,65 @@
-import type { Emitter } from '@orkestrel/emitter'
-import type { RowManagerInterface, GridEventMap, GridKey, GridRow, GridSchema } from '../types.js'
-import { isArray } from '@orkestrel/contract'
-import { cloneRow } from '../cloners.js'
+import type { EmitterInterface } from '@orkestrel/emitter'
+import type {
+	GridEventMap,
+	GridKey,
+	GridRow,
+	GridSchema,
+	RowManagerInterface,
+	RowManagerOptions,
+} from '../types.js'
+import {
+	defaultOption,
+	INTRINSICS,
+	isArray,
+	isFunction,
+	isUndefined,
+	notOf,
+	pinMembers,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
+import { cloneRow, ownGridSchema } from '../cloners.js'
 import { GridError } from '../errors.js'
 import { extractColumn, extractGridKey, matchesCell, matchesGridRow } from '../helpers.js'
-import { isGridRow } from '../validators.js'
+import { isGridEmitter, isGridRow } from '../validators.js'
 
-/** Manages the rows one grid holds in its own order. */
+/**
+ * Manages the rows one grid holds in its own order.
+ *
+ * @example
+ * ```ts
+ * import type { GridEventMap, GridRow } from '@orkestrel/table'
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import { RowManager } from '@orkestrel/table'
+ *
+ * const state: { rows: readonly GridRow[] } = { rows: [] }
+ * const manager = new RowManager({
+ * 	schema: { key: 'id', columns: [{ key: 'id', cell: 'text' }] },
+ * 	emitter: createEmitter<GridEventMap>(),
+ * 	gate: () => undefined,
+ * 	read: () => state.rows,
+ * 	write: (next) => {
+ * 		state.rows = next
+ * 	},
+ * 	settle: (_removed, announce) => announce(),
+ * })
+ * manager.add({ id: '1' })
+ * manager.row('1') // { id: '1' }
+ * ```
+ */
 export class RowManager implements RowManagerInterface {
+	static readonly #fields = INTRINSICS.freeze({
+		schema: requiredOption(notOf(isUndefined), { normalize: ownGridSchema }),
+		emitter: requiredOption(isGridEmitter),
+		gate: requiredOption(isFunction),
+		read: requiredOption(RowManager.#isRead),
+		write: requiredOption(isFunction),
+		settle: requiredOption(isFunction),
+		rows: defaultOption(RowManager.#isRows, []),
+	})
+
 	readonly #schema: GridSchema
-	readonly #emitter: Emitter<GridEventMap>
+	readonly #emitter: EmitterInterface<GridEventMap>
 	readonly #gate: () => void
 	readonly #read: () => readonly GridRow[]
 	readonly #write: (rows: readonly GridRow[]) => void
@@ -18,31 +68,18 @@ export class RowManager implements RowManagerInterface {
 	/**
 	 * Creates a row manager over one grid's private row store.
 	 *
-	 * @param schema - The grid schema.
-	 * @param emitter - The grid's event emitter.
-	 * @param gate - The grid lifecycle gate.
-	 * @param read - A read of the current rows.
-	 * @param write - The row commit boundary.
-	 * @param settle - Commit dependent state, then order row and dependent announcements.
-	 * @param rows - Rows to seed without announcements.
+	 * @param options - The grid schema, emitter, lifecycle gate, row store callbacks, settle handler, and optional initial rows.
 	 */
-	constructor(
-		schema: GridSchema,
-		emitter: Emitter<GridEventMap>,
-		gate: () => void,
-		read: () => readonly GridRow[],
-		write: (rows: readonly GridRow[]) => void,
-		settle: (removed: readonly GridKey[], announce: () => void) => void,
-		rows: readonly GridRow[] = [],
-	) {
-		this.#schema = schema
-		this.#emitter = emitter
-		this.#gate = gate
-		this.#read = read
-		this.#write = write
-		this.#settle = settle
+	constructor(options: RowManagerOptions) {
+		const resolved = resolveOptionFields(options, RowManager.#fields, { door: 'RowManager' })
+		this.#schema = resolved.schema
+		this.#emitter = resolved.emitter
+		this.#gate = resolved.gate
+		this.#read = resolved.read
+		this.#write = resolved.write
+		this.#settle = resolved.settle
 
-		const seeded = this.#prepare(rows, new Set())
+		const seeded = this.#prepare(resolved.rows, new Set())
 		if (seeded.length > 0) this.#write(Object.freeze(seeded))
 	}
 
@@ -266,5 +303,17 @@ export class RowManager implements RowManagerInterface {
 	#failKey(message: string, key?: GridKey): never {
 		if (key === undefined) throw new GridError('KEY', message)
 		throw new GridError('KEY', message, { key })
+	}
+
+	static #isRead(value: unknown): value is () => readonly GridRow[] {
+		return isFunction(value)
+	}
+
+	static #isRows(value: unknown): value is readonly GridRow[] {
+		return isArray(value)
+	}
+
+	static {
+		pinMembers(RowManager.prototype, 'RowManager')
 	}
 }

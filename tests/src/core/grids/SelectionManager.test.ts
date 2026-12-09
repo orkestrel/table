@@ -1,7 +1,17 @@
-import type { GridEventMap } from '@src/core'
+import type { GridEventMap, GridKey } from '@src/core'
+import { ContractError } from '@orkestrel/contract'
+import { createEmitter } from '@orkestrel/emitter'
 import { createRecorder } from '@orkestrel/test'
+import { SelectionManager } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { createGridFixture } from '../../../setup.js'
+import {
+	createGridFixture,
+	createPartialEmitterStub,
+	KeyStore,
+	noopCallback,
+	readEmptyArray,
+	readEmptyKeySet,
+} from '../../../setup.js'
 
 describe('SelectionManager', () => {
 	it('selects zero, one, or many rows and all rows with no argument', () => {
@@ -63,5 +73,53 @@ describe('SelectionManager', () => {
 		expect([...held]).toStrictEqual(['1', '2'])
 		expect([...grid.selection.keys]).toStrictEqual(['2'])
 		expect(selections.calls.map((call) => [...call[0]])).toStrictEqual([['1', '2'], ['2']])
+	})
+
+	it('constructs standalone over EmitterInterface and refuses malformed options', () => {
+		const emitter = createEmitter<GridEventMap>()
+		const selections = createRecorder<GridEventMap['select']>()
+		emitter.on('select', selections.handler)
+		const store = new KeyStore()
+		const manager = new SelectionManager({
+			emitter,
+			gate: () => undefined,
+			keys: () => ['1', '2'],
+			read: () => store.keys,
+			write: (next) => {
+				store.keys = next
+			},
+		})
+
+		expect(manager.select('1')).toBe(true)
+		expect([...manager.keys]).toStrictEqual(['1'])
+		expect(selections.count).toBe(1)
+
+		const base = {
+			emitter,
+			gate: noopCallback,
+			keys: readEmptyArray,
+			read: readEmptyKeySet,
+			write: noopCallback,
+		}
+		for (const candidate of [
+			null,
+			{ ...base, extra: true },
+			{ ...base, [Symbol('extra')]: true },
+			{ ...base, emitter: createPartialEmitterStub() },
+		]) {
+			expect(() => Reflect.construct(SelectionManager, [candidate])).toThrow(ContractError)
+		}
+		expect(() =>
+			Reflect.construct(SelectionManager, [
+				emitter,
+				() => undefined,
+				() => ['1'],
+				() => new Set<GridKey>(),
+				() => undefined,
+			]),
+		).toThrow(ContractError)
+		expect(
+			Object.getOwnPropertyDescriptor(SelectionManager.prototype, 'select')?.configurable,
+		).toBe(false)
 	})
 })

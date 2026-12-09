@@ -1,7 +1,18 @@
 import type { GridEventMap } from '@src/core'
+import { ContractError } from '@orkestrel/contract'
+import { createEmitter } from '@orkestrel/emitter'
 import { createRecorder } from '@orkestrel/test'
+import { PaginationManager } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { createGridFixture } from '../../../setup.js'
+import {
+	createGridFixture,
+	createPartialEmitterStub,
+	noopCallback,
+	readEmptyArray,
+	readOne,
+	readUndefinedNumber,
+	readZero,
+} from '../../../setup.js'
 
 describe('PaginationManager', () => {
 	it('reports the unpaged defaults from derived state', () => {
@@ -206,5 +217,70 @@ describe('PaginationManager', () => {
 		expect(grid.pagination.page).toBe(1)
 		expect(grid.pagination.count).toBe(1)
 		expect(pages.calls).toStrictEqual([[1]])
+	})
+
+	it('constructs standalone over EmitterInterface and refuses malformed options', () => {
+		const emitter = createEmitter<GridEventMap>()
+		const pages = createRecorder<GridEventMap['paginate']>()
+		emitter.on('paginate', pages.handler)
+		const state: { page: number; limit: number | undefined } = { page: 1, limit: 2 }
+		const manager = new PaginationManager({
+			emitter,
+			gate: () => undefined,
+			total: () => 5,
+			keys: () => ['1', '2', '3', '4', '5'],
+			page: {
+				read: () => state.page,
+				write: (next) => {
+					state.page = next
+				},
+			},
+			limit: {
+				read: () => state.limit,
+				write: (next) => {
+					state.limit = next
+				},
+			},
+		})
+
+		expect(manager.count).toBe(3)
+		expect(manager.locate('4')).toBe(2)
+		manager.move(2)
+		expect(manager.page).toBe(2)
+		expect(pages.calls).toStrictEqual([[2]])
+
+		const base = {
+			emitter,
+			gate: noopCallback,
+			total: readZero,
+			keys: readEmptyArray,
+			page: { read: readOne, write: noopCallback },
+			limit: { read: readUndefinedNumber, write: noopCallback },
+		}
+		for (const candidate of [
+			null,
+			{ ...base, extra: true },
+			{ ...base, [Symbol('extra')]: true },
+			{ ...base, emitter: createPartialEmitterStub() },
+			{ ...base, page: { read: readOne } },
+			{ ...base, limit: 'bad' },
+		]) {
+			expect(() => Reflect.construct(PaginationManager, [candidate])).toThrow(ContractError)
+		}
+		expect(() =>
+			Reflect.construct(PaginationManager, [
+				emitter,
+				() => undefined,
+				() => 0,
+				() => [],
+				() => 1,
+				() => undefined,
+				() => undefined,
+				() => undefined,
+			]),
+		).toThrow(ContractError)
+		expect(Object.getOwnPropertyDescriptor(PaginationManager.prototype, 'move')?.configurable).toBe(
+			false,
+		)
 	})
 })

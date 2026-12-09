@@ -1,6 +1,8 @@
 import type { GridRow, GridSchema } from './types.js'
 import { attempt, cloneJSONRecord, isContractError } from '@orkestrel/contract'
-import { GridError } from './errors.js'
+import { GridError, isGridError } from './errors.js'
+import { auditGrid } from './helpers.js'
+import { isStructuralGridSchema } from './validators.js'
 
 /**
  * Clones one row into an owned frozen snapshot.
@@ -48,4 +50,41 @@ export function cloneGridSchema(schema: GridSchema): GridSchema {
 			}),
 		),
 	})
+}
+
+/**
+ * Clones, freezes, and audits one grid schema into an owned snapshot, throwing a {@link GridError}
+ * instance with the `SCHEMA` code on refusal.
+ *
+ * @param schema - The grid schema value to own and audit.
+ * @returns An owned, frozen, audited {@link GridSchema} record.
+ * @throws Thrown when the `schema` argument is not a structurally valid and semantically sound
+ *   grid schema, as a {@link GridError} instance with the `SCHEMA` code.
+ *
+ * @example
+ * ```ts
+ * import { ownGridSchema } from '@orkestrel/table'
+ *
+ * const owned = ownGridSchema({ key: 'id', columns: [{ key: 'id', cell: 'text' }] })
+ * Object.isFrozen(owned) // true
+ * ```
+ */
+export function ownGridSchema(schema: unknown): GridSchema {
+	const unusable = 'The schema is not a grid schema'
+	const owned = isStructuralGridSchema(schema) ? attempt(() => cloneGridSchema(schema)) : undefined
+	if (owned !== undefined && !owned.success && isGridError(owned.error)) throw owned.error
+	if (owned === undefined || !owned.success) {
+		throw new GridError('SCHEMA', `The grid schema is unusable: ${unusable}`, {
+			problems: [unusable],
+		})
+	}
+
+	const problems = isStructuralGridSchema(owned.value) ? auditGrid(owned.value) : [unusable]
+	if (problems.length > 0) {
+		throw new GridError('SCHEMA', `The grid schema is unusable: ${problems.join('; ')}`, {
+			problems: [...problems],
+		})
+	}
+
+	return owned.value
 }

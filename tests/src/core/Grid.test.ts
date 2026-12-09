@@ -1,20 +1,21 @@
 import type { JSONRecord } from '@orkestrel/contract'
 import type { GridEventMap, GridSchema, TextColumn } from '@src/core'
 import {
-	isStructuralGridSchema,
-	createGrid,
-	parseRows,
-	parseGrid,
-	serializeRows,
-	serializeGrid,
+	ExpansionManager,
+	FilterManager,
 	Grid,
+	KeyManager,
+	PaginationManager,
+	RowManager,
+	SelectionManager,
+	SortManager,
+	createGrid,
+	isStructuralGridSchema,
+	parseGrid,
+	parseRows,
+	serializeGrid,
+	serializeRows,
 } from '@src/core'
-import { ExpansionManager } from '../../../src/core/grids/ExpansionManager.js'
-import { FilterManager } from '../../../src/core/grids/FilterManager.js'
-import { PaginationManager } from '../../../src/core/grids/PaginationManager.js'
-import { RowManager } from '../../../src/core/grids/RowManager.js'
-import { SelectionManager } from '../../../src/core/grids/SelectionManager.js'
-import { SortManager } from '../../../src/core/grids/SortManager.js'
 import { createRecorder, requireValue } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
@@ -64,6 +65,9 @@ describe('Grid construction and derived state', () => {
 		)
 		expect(Object.getOwnPropertyNames(PaginationManager.prototype).sort()).toStrictEqual(
 			['constructor', 'count', 'limit', 'locate', 'move', 'offset', 'page', 'resize'].sort(),
+		)
+		expect(Object.getOwnPropertyNames(KeyManager.prototype).sort()).toStrictEqual(
+			['change', 'constructor', 'keys'].sort(),
 		)
 	})
 

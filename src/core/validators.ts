@@ -1,18 +1,23 @@
+import type { EmitterInterface } from '@orkestrel/emitter'
 import type {
 	ColumnCell,
 	ColumnChoice,
 	GridCell,
 	GridColumn,
+	GridEventMap,
 	GridRow,
 	GridSchema,
 } from './types.js'
 import {
+	INTRINSICS,
 	arrayOf,
 	attempt,
 	cloneJSONRecord,
 	isBoolean,
 	isBoundedJSONRecord,
 	isFiniteNumber,
+	isFunction,
+	isObject,
 	isRecord,
 	isString,
 	recordOf,
@@ -165,5 +170,37 @@ export function isStructuralGridSchema(input: unknown): input is GridSchema {
  */
 export function isGridSchema(input: unknown): input is GridSchema {
 	const outcome = attempt(() => isStructuralGridSchema(input) && auditGrid(input).length === 0)
+	return outcome.success && outcome.value
+}
+
+/**
+ * Determines whether an unknown value satisfies the grid {@link EmitterInterface} contract.
+ *
+ * @param value - The value to inspect.
+ * @returns True if the `value` argument implements the {@link EmitterInterface} contract; false otherwise.
+ *
+ * @example
+ * ```ts
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import { isGridEmitter } from '@orkestrel/table'
+ *
+ * isGridEmitter(createEmitter()) // true
+ * isGridEmitter({ emit: () => undefined }) // false
+ * ```
+ */
+export function isGridEmitter(value: unknown): value is EmitterInterface<GridEventMap> {
+	const outcome = attempt(() => {
+		if (!isObject(value)) return false
+		return (
+			isBoolean(INTRINSICS.reflect.read(value, 'destroyed')) &&
+			isFunction(INTRINSICS.reflect.read(value, 'on')) &&
+			isFunction(INTRINSICS.reflect.read(value, 'once')) &&
+			isFunction(INTRINSICS.reflect.read(value, 'off')) &&
+			isFunction(INTRINSICS.reflect.read(value, 'emit')) &&
+			isFunction(INTRINSICS.reflect.read(value, 'count')) &&
+			isFunction(INTRINSICS.reflect.read(value, 'clear')) &&
+			isFunction(INTRINSICS.reflect.read(value, 'destroy'))
+		)
+	})
 	return outcome.success && outcome.value
 }

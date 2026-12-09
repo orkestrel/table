@@ -1,8 +1,16 @@
-import type { GridEventMap, GridRow } from '@src/core'
-import { parseRows } from '@src/core'
+import type { GridColumn, GridEventMap, GridRow } from '@src/core'
+import { ContractError } from '@orkestrel/contract'
+import { createEmitter } from '@orkestrel/emitter'
+import { parseRows, RowManager } from '@src/core'
 import { createRecorder } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
-import { createGridFixture, readGridError } from '../../../setup.js'
+import {
+	createGridFixture,
+	createPartialEmitterStub,
+	noopCallback,
+	readEmptyArray,
+	readGridError,
+} from '../../../setup.js'
 
 describe('RowManager reads and writes', () => {
 	it('replaces whole rows atomically while retaining order, selection, expansion, and ownership', () => {
@@ -171,5 +179,84 @@ describe('RowManager reads and writes', () => {
 
 		expect(grid.rows.rows()).toStrictEqual([])
 		expect(removes.calls).toStrictEqual([['1'], ['2'], ['3'], ['4']])
+	})
+
+	it('constructs standalone, isolates schema and seeded row mutations, and refuses invalid inputs', () => {
+		const emitter = createEmitter<GridEventMap>()
+		const writes = createRecorder<GridEventMap['write']>()
+		emitter.on('write', writes.handler)
+		const columns: GridColumn[] = [
+			{ cell: 'text', key: 'id' },
+			{ cell: 'text', key: 'name' },
+		]
+		const schema = { key: 'id', columns }
+		const firstRow: { id: string; name: string } = { id: '1', name: 'Ada' }
+		const seededRows: GridRow[] = [firstRow]
+		const state: { rows: readonly GridRow[] } = { rows: [] }
+		const manager = new RowManager({
+			schema,
+			emitter,
+			gate: () => undefined,
+			read: () => state.rows,
+			write: (next) => {
+				state.rows = next
+			},
+			settle: (_removed, announce) => announce(),
+			rows: seededRows,
+		})
+
+		columns.push({ cell: 'text', key: 'injected' })
+		firstRow.name = 'Mutated'
+		seededRows.push({ id: '9', name: 'Ghost' })
+
+		expect(manager.rows()).toStrictEqual([{ id: '1', name: 'Ada' }])
+		expect(readGridError(() => manager.add({ id: '2', injected: 'x' }))).toBe('CELL')
+		manager.add({ id: '2', name: 'Grace' })
+		expect(writes.calls).toStrictEqual([['2']])
+
+		expect(
+			readGridError(() =>
+				Reflect.construct(RowManager, [
+					{
+						schema: { columns: [] },
+						emitter,
+						gate: () => undefined,
+						read: () => [],
+						write: () => undefined,
+						settle: () => undefined,
+					},
+				]),
+			),
+		).toBe('SCHEMA')
+
+		const base = {
+			schema: { key: 'id', columns: [{ cell: 'text', key: 'id' }] },
+			emitter,
+			gate: noopCallback,
+			read: readEmptyArray,
+			write: noopCallback,
+			settle: noopCallback,
+		}
+		for (const candidate of [
+			null,
+			{ ...base, extra: true },
+			{ ...base, [Symbol('extra')]: true },
+			{ ...base, schema: undefined },
+			{ ...base, emitter: createPartialEmitterStub() },
+			{ ...base, rows: 'not-an-array' },
+		]) {
+			expect(() => Reflect.construct(RowManager, [candidate])).toThrow(ContractError)
+		}
+		expect(() =>
+			Reflect.construct(RowManager, [
+				base.schema,
+				emitter,
+				() => undefined,
+				() => [],
+				() => undefined,
+				() => undefined,
+			]),
+		).toThrow(ContractError)
+		expect(Object.getOwnPropertyDescriptor(RowManager.prototype, 'add')?.configurable).toBe(false)
 	})
 })

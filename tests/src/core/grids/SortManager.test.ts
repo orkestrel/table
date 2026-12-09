@@ -1,7 +1,17 @@
-import type { GridEventMap } from '@src/core'
+import type { GridColumn, GridEventMap, GridOrder } from '@src/core'
+import { ContractError } from '@orkestrel/contract'
+import { createEmitter } from '@orkestrel/emitter'
 import { createRecorder } from '@orkestrel/test'
+import { SortManager } from '@src/core'
 import { describe, expect, it } from 'vitest'
-import { compareTextByLength, createGridFixture, readGridError } from '../../../setup.js'
+import {
+	compareTextByLength,
+	createGridFixture,
+	createPartialEmitterStub,
+	noopCallback,
+	readEmptyArray,
+	readGridError,
+} from '../../../setup.js'
 
 describe('SortManager', () => {
 	it('sets one or many terms and replaces a term in place', () => {
@@ -72,5 +82,75 @@ describe('SortManager', () => {
 		expect(grid.view.map((row) => row.name)).toStrictEqual(['Ada', 'Lin', 'Alan', 'Grace'])
 		grid.sort.set({ column: 'name', direction: 'descending' })
 		expect(grid.view.map((row) => row.name)).toStrictEqual(['Grace', 'Alan', 'Ada', 'Lin'])
+	})
+
+	it('constructs standalone, isolates post-construction schema mutations, and refuses invalid inputs', () => {
+		const emitter = createEmitter<GridEventMap>()
+		const sorts = createRecorder<GridEventMap['sort']>()
+		emitter.on('sort', sorts.handler)
+		const columns: GridColumn[] = [
+			{ cell: 'text', key: 'id' },
+			{ cell: 'text', key: 'name' },
+		]
+		const schema = { key: 'id', columns }
+		const state: { orders: readonly GridOrder[] } = { orders: [] }
+		const manager = new SortManager({
+			schema,
+			emitter,
+			gate: () => undefined,
+			read: () => state.orders,
+			write: (next) => {
+				state.orders = next
+			},
+		})
+
+		columns.push({ cell: 'number', key: 'injected' })
+		manager.set({ column: 'name', direction: 'ascending' })
+		expect(manager.orders()).toStrictEqual([{ column: 'name', direction: 'ascending' }])
+		expect(sorts.count).toBe(1)
+		expect(readGridError(() => manager.set({ column: 'injected', direction: 'ascending' }))).toBe(
+			'COLUMN',
+		)
+
+		expect(
+			readGridError(() =>
+				Reflect.construct(SortManager, [
+					{
+						schema: { columns: [] },
+						emitter,
+						gate: () => undefined,
+						read: () => [],
+						write: () => undefined,
+					},
+				]),
+			),
+		).toBe('SCHEMA')
+
+		const base = {
+			schema: { key: 'id', columns: [{ cell: 'text', key: 'id' }] },
+			emitter,
+			gate: noopCallback,
+			read: readEmptyArray,
+			write: noopCallback,
+		}
+		for (const candidate of [
+			null,
+			{ ...base, extra: true },
+			{ ...base, [Symbol('extra')]: true },
+			{ ...base, schema: undefined },
+			{ ...base, emitter: createPartialEmitterStub() },
+		]) {
+			expect(() => Reflect.construct(SortManager, [candidate])).toThrow(ContractError)
+		}
+		expect(() =>
+			Reflect.construct(SortManager, [
+				base.schema,
+				emitter,
+				() => undefined,
+				() => [],
+				() => undefined,
+			]),
+		).toThrow(ContractError)
+		expect(Object.getOwnPropertyDescriptor(SortManager.prototype, 'set')?.configurable).toBe(false)
 	})
 })

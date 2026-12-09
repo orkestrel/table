@@ -938,3 +938,52 @@ function readCoreEventValue(name: string): CoreGridEvent {
 			throw new Error(`Unknown core grid event: ${name}`)
 	}
 }
+
+/** Performs no work for standalone manager test fixtures. */
+export function noopCallback(): void {
+	return undefined
+}
+
+/** Returns an empty array for standalone manager test fixtures. */
+export function readEmptyArray(): readonly never[] {
+	return []
+}
+
+/** Returns an empty key set for standalone manager test fixtures. */
+export function readEmptyKeySet(): ReadonlySet<GridKey> {
+	return new Set<GridKey>()
+}
+
+/** Returns zero for standalone pagination test fixtures. */
+export function readZero(): number {
+	return 0
+}
+
+/** Returns one for standalone pagination test fixtures. */
+export function readOne(): number {
+	return 1
+}
+
+/** Returns `undefined` for standalone optional-number test fixtures. */
+export function readUndefinedNumber(): number | undefined {
+	return undefined
+}
+
+/** Creates a complete structural 8-member `EmitterInterface` stub for guard tests. */
+export function createCompleteEmitterStub(): Record<string, unknown> {
+	return {
+		destroyed: false,
+		on: () => noopCallback,
+		once: () => noopCallback,
+		off: noopCallback,
+		emit: noopCallback,
+		count: readZero,
+		clear: noopCallback,
+		destroy: noopCallback,
+	}
+}
+
+/** Creates a partial emitter stub carrying only `emit` for refusal tests. */
+export function createPartialEmitterStub(): Record<string, unknown> {
+	return { emit: noopCallback }
+}

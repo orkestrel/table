@@ -1,12 +1,18 @@
-import type { GridEventMap, GridFilter } from '@src/core'
-import { admitsFilter, matchesFilter } from '@src/core'
+import type { GridColumn, GridEventMap, GridFilter } from '@src/core'
+import { ContractError } from '@orkestrel/contract'
+import { createEmitter } from '@orkestrel/emitter'
+import { admitsFilter, FilterManager, matchesFilter } from '@src/core'
 import { createRecorder } from '@orkestrel/test'
 import { describe, expect, it } from 'vitest'
 import {
 	createFilterAdmissibilityVectors,
 	createGridFixture,
+	createPartialEmitterStub,
 	matchTextLoosely,
+	noopCallback,
+	readEmptyArray,
 	readGridError,
+	readUndefinedNumber,
 } from '../../../setup.js'
 
 describe('FilterManager', () => {
@@ -130,5 +136,81 @@ describe('FilterManager', () => {
 		expect(Object.isFrozen(grid.filter.filters())).toBe(true)
 		expect(Object.isFrozen(grid.filter.filter('name'))).toBe(true)
 		expect(filters.count).toBe(1)
+	})
+
+	it('constructs standalone, isolates post-construction schema mutations, and refuses invalid inputs', () => {
+		const emitter = createEmitter<GridEventMap>()
+		const filters = createRecorder<GridEventMap['filter']>()
+		emitter.on('filter', filters.handler)
+		const columns: GridColumn[] = [
+			{ cell: 'text', key: 'id' },
+			{ cell: 'text', key: 'name' },
+		]
+		const schema = { key: 'id', columns }
+		const state: { filters: readonly GridFilter[] } = { filters: [] }
+		const manager = new FilterManager({
+			schema,
+			emitter,
+			gate: () => undefined,
+			read: () => state.filters,
+			write: (next) => {
+				state.filters = next
+			},
+			clamp: () => undefined,
+		})
+
+		columns.push({ cell: 'text', key: 'injected' })
+		manager.set({ column: 'name', operator: 'contains', text: 'a' })
+		expect(manager.filters()).toStrictEqual([{ column: 'name', operator: 'contains', text: 'a' }])
+		expect(filters.count).toBe(1)
+		expect(
+			readGridError(() => manager.set({ column: 'injected', operator: 'contains', text: 'x' })),
+		).toBe('COLUMN')
+
+		expect(
+			readGridError(() =>
+				Reflect.construct(FilterManager, [
+					{
+						schema: { columns: [] },
+						emitter,
+						gate: () => undefined,
+						read: () => [],
+						write: () => undefined,
+						clamp: () => undefined,
+					},
+				]),
+			),
+		).toBe('SCHEMA')
+
+		const base = {
+			schema: { key: 'id', columns: [{ cell: 'text', key: 'id' }] },
+			emitter,
+			gate: noopCallback,
+			read: readEmptyArray,
+			write: noopCallback,
+			clamp: readUndefinedNumber,
+		}
+		for (const candidate of [
+			null,
+			{ ...base, extra: true },
+			{ ...base, [Symbol('extra')]: true },
+			{ ...base, schema: undefined },
+			{ ...base, emitter: createPartialEmitterStub() },
+		]) {
+			expect(() => Reflect.construct(FilterManager, [candidate])).toThrow(ContractError)
+		}
+		expect(() =>
+			Reflect.construct(FilterManager, [
+				base.schema,
+				emitter,
+				() => undefined,
+				() => [],
+				() => undefined,
+				() => undefined,
+			]),
+		).toThrow(ContractError)
+		expect(Object.getOwnPropertyDescriptor(FilterManager.prototype, 'set')?.configurable).toBe(
+			false,
+		)
 	})
 })

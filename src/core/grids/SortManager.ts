@@ -1,13 +1,60 @@
-import type { Emitter } from '@orkestrel/emitter'
-import type { SortManagerInterface, GridEventMap, GridOrder, GridSchema } from '../types.js'
-import { isArray } from '@orkestrel/contract'
+import type { EmitterInterface } from '@orkestrel/emitter'
+import type {
+	GridEventMap,
+	GridOrder,
+	GridSchema,
+	SortManagerInterface,
+	SortManagerOptions,
+} from '../types.js'
+import {
+	INTRINSICS,
+	isArray,
+	isFunction,
+	isUndefined,
+	notOf,
+	pinMembers,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
+import { ownGridSchema } from '../cloners.js'
 import { GridError } from '../errors.js'
 import { extractColumn, matchesTerms, mergeTerms, removeTerms } from '../helpers.js'
+import { isGridEmitter } from '../validators.js'
 
-/** Manages the ordered sort terms of one grid. */
+/**
+ * Manages the ordered sort terms of one grid.
+ *
+ * @example
+ * ```ts
+ * import type { GridEventMap, GridOrder } from '@orkestrel/table'
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import { SortManager } from '@orkestrel/table'
+ *
+ * const state: { orders: readonly GridOrder[] } = { orders: [] }
+ * const manager = new SortManager({
+ * 	schema: { key: 'id', columns: [{ key: 'id', cell: 'text' }] },
+ * 	emitter: createEmitter<GridEventMap>(),
+ * 	gate: () => undefined,
+ * 	read: () => state.orders,
+ * 	write: (next) => {
+ * 		state.orders = next
+ * 	},
+ * })
+ * manager.set({ column: 'id', direction: 'ascending' })
+ * manager.orders() // [{ column: 'id', direction: 'ascending' }]
+ * ```
+ */
 export class SortManager implements SortManagerInterface {
+	static readonly #fields = INTRINSICS.freeze({
+		schema: requiredOption(notOf(isUndefined), { normalize: ownGridSchema }),
+		emitter: requiredOption(isGridEmitter),
+		gate: requiredOption(isFunction),
+		read: requiredOption(SortManager.#isRead),
+		write: requiredOption(isFunction),
+	})
+
 	readonly #schema: GridSchema
-	readonly #emitter: Emitter<GridEventMap>
+	readonly #emitter: EmitterInterface<GridEventMap>
 	readonly #gate: () => void
 	readonly #read: () => readonly GridOrder[]
 	readonly #write: (orders: readonly GridOrder[]) => void
@@ -15,24 +62,15 @@ export class SortManager implements SortManagerInterface {
 	/**
 	 * Creates a sort manager over one grid's private term store.
 	 *
-	 * @param schema - The grid schema.
-	 * @param emitter - The grid's event emitter.
-	 * @param gate - The grid lifecycle gate.
-	 * @param read - A read of the current terms.
-	 * @param write - The term commit boundary.
+	 * @param options - The grid schema, emitter, lifecycle gate, and sort-term store callbacks.
 	 */
-	constructor(
-		schema: GridSchema,
-		emitter: Emitter<GridEventMap>,
-		gate: () => void,
-		read: () => readonly GridOrder[],
-		write: (orders: readonly GridOrder[]) => void,
-	) {
-		this.#schema = schema
-		this.#emitter = emitter
-		this.#gate = gate
-		this.#read = read
-		this.#write = write
+	constructor(options: SortManagerOptions) {
+		const resolved = resolveOptionFields(options, SortManager.#fields, { door: 'SortManager' })
+		this.#schema = resolved.schema
+		this.#emitter = resolved.emitter
+		this.#gate = resolved.gate
+		this.#read = resolved.read
+		this.#write = resolved.write
 	}
 
 	/** Finds one column's sort term. */
@@ -97,5 +135,13 @@ export class SortManager implements SortManagerInterface {
 		if (extractColumn(this.#schema, column) === undefined) {
 			throw new GridError('COLUMN', `The schema declares no column named "${column}"`, { column })
 		}
+	}
+
+	static #isRead(value: unknown): value is () => readonly GridOrder[] {
+		return isFunction(value)
+	}
+
+	static {
+		pinMembers(SortManager.prototype, 'SortManager')
 	}
 }

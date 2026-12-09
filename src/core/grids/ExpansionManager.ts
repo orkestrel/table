@@ -1,28 +1,64 @@
-import type { Emitter } from '@orkestrel/emitter'
-import type { ExpansionManagerInterface, GridEventMap, GridKey } from '../types.js'
+import type { ExpansionManagerInterface, ExpansionManagerOptions, GridKey } from '../types.js'
+import {
+	INTRINSICS,
+	isFunction,
+	pinMembers,
+	requiredOption,
+	resolveOptionFields,
+} from '@orkestrel/contract'
+import { isGridEmitter } from '../validators.js'
 import { KeyManager } from './KeyManager.js'
 
-/** Manages the keys of the rows somebody has opened. */
+/**
+ * Manages the keys of the rows somebody has opened.
+ *
+ * @example
+ * ```ts
+ * import type { GridEventMap, GridKey } from '@orkestrel/table'
+ * import { createEmitter } from '@orkestrel/emitter'
+ * import { ExpansionManager } from '@orkestrel/table'
+ *
+ * const state: { held: ReadonlySet<GridKey> } = { held: new Set() }
+ * const manager = new ExpansionManager({
+ * 	emitter: createEmitter<GridEventMap>(),
+ * 	gate: () => undefined,
+ * 	keys: () => ['1'],
+ * 	read: () => state.held,
+ * 	write: (next) => {
+ * 		state.held = next
+ * 	},
+ * })
+ * manager.expand('1') // true
+ * ```
+ */
 export class ExpansionManager implements ExpansionManagerInterface {
+	static readonly #fields = INTRINSICS.freeze({
+		emitter: requiredOption(isGridEmitter),
+		gate: requiredOption(isFunction),
+		keys: requiredOption(ExpansionManager.#isKeys),
+		read: requiredOption(ExpansionManager.#isRead),
+		write: requiredOption(isFunction),
+	})
+
 	readonly #keys: KeyManager
 
 	/**
 	 * Creates an expansion manager over one grid's private stores.
 	 *
-	 * @param emitter - The grid's event emitter.
-	 * @param gate - The grid lifecycle gate.
-	 * @param rows - A read of every row key.
-	 * @param read - A read of the expanded keys.
-	 * @param write - The expanded-key commit boundary.
+	 * @param options - The emitter, lifecycle gate, row-key reader, and expansion store callbacks.
 	 */
-	constructor(
-		emitter: Emitter<GridEventMap>,
-		gate: () => void,
-		rows: () => readonly GridKey[],
-		read: () => ReadonlySet<GridKey>,
-		write: (keys: ReadonlySet<GridKey>) => void,
-	) {
-		this.#keys = new KeyManager(emitter, 'expand', gate, rows, read, write)
+	constructor(options: ExpansionManagerOptions) {
+		const resolved = resolveOptionFields(options, ExpansionManager.#fields, {
+			door: 'ExpansionManager',
+		})
+		this.#keys = new KeyManager({
+			emitter: resolved.emitter,
+			event: 'expand',
+			gate: resolved.gate,
+			keys: resolved.keys,
+			read: resolved.read,
+			write: resolved.write,
+		})
 	}
 
 	/** Returns the keys of the rows opened. */
@@ -59,5 +95,17 @@ export class ExpansionManager implements ExpansionManagerInterface {
 	/** Turns one or more rows around independently. */
 	toggle(input: GridKey | readonly GridKey[]): boolean {
 		return this.#keys.change(input, (included) => !included) === true
+	}
+
+	static #isKeys(value: unknown): value is () => readonly GridKey[] {
+		return isFunction(value)
+	}
+
+	static #isRead(value: unknown): value is () => ReadonlySet<GridKey> {
+		return isFunction(value)
+	}
+
+	static {
+		pinMembers(ExpansionManager.prototype, 'ExpansionManager')
 	}
 }

@@ -395,6 +395,165 @@ export interface GridOptions {
 	readonly limit?: number
 }
 
+/** Configures a `KeyManager` class instance over one grid axis key store and event channel. */
+export interface KeyManagerOptions {
+	/** Receives the configured axis event after the held key set changes. */
+	readonly emitter: EmitterInterface<GridEventMap>
+	/** Names the grid event emitted after the held key set moves. */
+	readonly event: 'select' | 'expand'
+	/** Enforces the owning grid lifecycle check before every mutating call. */
+	readonly gate: () => void
+	/** Reads every row key the grid holds for membership validation. */
+	readonly keys: () => readonly GridKey[]
+	/** Reads the held key set from the backing store. */
+	readonly read: () => ReadonlySet<GridKey>
+	/** Commits the next held key set to the backing store. */
+	readonly write: (keys: ReadonlySet<GridKey>) => void
+}
+
+/**
+ * Manages the key set one grid axis holds, and announces moves on its configured event.
+ */
+export interface KeyManagerInterface {
+	/** Holds an owned copy of the keys held on this axis. */
+	readonly keys: ReadonlySet<GridKey>
+	/**
+	 * Applies one atomic 0/1/N membership change, announcing it only when the set moves.
+	 *
+	 * @param input - Every known key when set to the `undefined` value, one key, or a key list.
+	 * @param include - Decides the next membership from each key's membership at that step.
+	 * @returns The `undefined` value when the `input` argument is the `undefined` value, the
+	 *   `false` value when any requested key names no row the grid holds, and the `true` value
+	 *   otherwise.
+	 *
+	 * @example
+	 * ```ts
+	 * import type { GridEventMap, GridKey } from '@orkestrel/table'
+	 * import { createEmitter } from '@orkestrel/emitter'
+	 * import { KeyManager } from '@orkestrel/table'
+	 *
+	 * const state: { held: ReadonlySet<GridKey> } = { held: new Set() }
+	 * const manager = new KeyManager({
+	 * 	emitter: createEmitter<GridEventMap>(),
+	 * 	event: 'select',
+	 * 	gate: () => undefined,
+	 * 	keys: () => ['1'],
+	 * 	read: () => state.held,
+	 * 	write: (next) => {
+	 * 		state.held = next
+	 * 	},
+	 * })
+	 * manager.change('1', () => true) // true
+	 * ```
+	 */
+	change(
+		input: GridKey | readonly GridKey[] | undefined,
+		include: (included: boolean) => boolean,
+	): boolean | undefined
+}
+
+/** Configures an `ExpansionManager` class instance over one grid expansion store. */
+export interface ExpansionManagerOptions {
+	/** Receives `expand` announcements after the expanded key set changes. */
+	readonly emitter: EmitterInterface<GridEventMap>
+	/** Enforces the owning grid lifecycle check before every mutating call. */
+	readonly gate: () => void
+	/** Reads every row key the grid holds for membership validation. */
+	readonly keys: () => readonly GridKey[]
+	/** Reads the expanded key set from the backing store. */
+	readonly read: () => ReadonlySet<GridKey>
+	/** Commits the next expanded key set to the backing store. */
+	readonly write: (keys: ReadonlySet<GridKey>) => void
+}
+
+/** Configures a `SelectionManager` class instance over one grid selection store. */
+export interface SelectionManagerOptions {
+	/** Receives `select` announcements after the selected key set changes. */
+	readonly emitter: EmitterInterface<GridEventMap>
+	/** Enforces the owning grid lifecycle check before every mutating call. */
+	readonly gate: () => void
+	/** Reads every row key the grid holds for membership validation. */
+	readonly keys: () => readonly GridKey[]
+	/** Reads the selected key set from the backing store. */
+	readonly read: () => ReadonlySet<GridKey>
+	/** Commits the next selected key set to the backing store. */
+	readonly write: (keys: ReadonlySet<GridKey>) => void
+}
+
+/** Configures a `SortManager` class instance over one grid sort-term store. */
+export interface SortManagerOptions {
+	/** Supplies the grid schema that defines sortable columns; cloned and audited on construction. */
+	readonly schema: GridSchema
+	/** Receives `sort` announcements after the ordered terms change. */
+	readonly emitter: EmitterInterface<GridEventMap>
+	/** Enforces the owning grid lifecycle check before every mutating call. */
+	readonly gate: () => void
+	/** Reads the ordered sort terms from the backing store. */
+	readonly read: () => readonly GridOrder[]
+	/** Commits the next ordered sort terms to the backing store. */
+	readonly write: (orders: readonly GridOrder[]) => void
+}
+
+/** Configures a `FilterManager` class instance over one grid filter store. */
+export interface FilterManagerOptions {
+	/** Supplies the grid schema that defines filterable columns; cloned and audited on construction. */
+	readonly schema: GridSchema
+	/** Receives `filter` event and `paginate` event announcements after active filters change. */
+	readonly emitter: EmitterInterface<GridEventMap>
+	/** Enforces the owning grid lifecycle check before every mutating call. */
+	readonly gate: () => void
+	/** Reads the active filters from the backing store. */
+	readonly read: () => readonly GridFilter[]
+	/** Commits the next active filters to the backing store. */
+	readonly write: (filters: readonly GridFilter[]) => void
+	/** Clamps the active page after a filter commit and returns the new page when it moved. */
+	readonly clamp: () => number | undefined
+}
+
+/** Configures a `RowManager` class instance over one grid row store. */
+export interface RowManagerOptions {
+	/** Supplies the grid schema that validates row keys and cells; cloned and audited on construction. */
+	readonly schema: GridSchema
+	/** Receives `write` event and `remove` event announcements after rows change. */
+	readonly emitter: EmitterInterface<GridEventMap>
+	/** Enforces the owning grid lifecycle check before every mutating call. */
+	readonly gate: () => void
+	/** Reads the stored rows in grid order from the backing store. */
+	readonly read: () => readonly GridRow[]
+	/** Commits the next frozen row array to the backing store. */
+	readonly write: (rows: readonly GridRow[]) => void
+	/** Reconciles dependent grid stores for removed keys and invokes the row announcements in order. */
+	readonly settle: (removed: readonly GridKey[], announce: () => void) => void
+	/** Seeds initial rows without announcements; defaults to an empty list. */
+	readonly rows?: readonly GridRow[]
+}
+
+/** Configures a `PaginationManager` class instance over one grid page and page-size store. */
+export interface PaginationManagerOptions {
+	/** Receives `paginate` announcements after the active page or page size changes. */
+	readonly emitter: EmitterInterface<GridEventMap>
+	/** Enforces the owning grid lifecycle check before every mutating call. */
+	readonly gate: () => void
+	/** Reads the total filtered row count used for page-count arithmetic. */
+	readonly total: () => number
+	/** Reads the filtered and sorted row keys for key-to-page lookup. */
+	readonly keys: () => readonly GridKey[]
+	/** Groups the read and write boundaries for the active one-based page number. */
+	readonly page: {
+		/** Reads the active one-based page number from the backing store. */
+		readonly read: () => number
+		/** Commits the next one-based page number to the backing store. */
+		readonly write: (page: number) => void
+	}
+	/** Groups the read and write boundaries for the optional page size. */
+	readonly limit: {
+		/** Reads the active page size, or the `undefined` value when pagination is unbounded. */
+		readonly read: () => number | undefined
+		/** Commits the next normalized page size, or the `undefined` value to disable paging. */
+		readonly write: (limit: number | undefined) => void
+	}
+}
+
 /**
  * Manages the rows a grid holds, in the order it holds them.
  *

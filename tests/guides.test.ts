@@ -38,15 +38,7 @@ const MODULES = Object.freeze({
  * intentional rather than forgotten — and the assertion that follows it fails when a name
  * here stops being stranded, so the list cannot rot.
  */
-const INTERNAL: readonly string[] = Object.freeze([
-	'class ExpansionManager',
-	'class FilterManager',
-	'class KeyManager',
-	'class PaginationManager',
-	'class RowManager',
-	'class SelectionManager',
-	'class SortManager',
-])
+const INTERNAL: readonly string[] = Object.freeze([])
 await new GuideCommand({
 	root: new URL('../', import.meta.url),
 	patterns: ['src/**/*.ts', 'tests/**/*.ts', 'guides/*.md', '*.md', 'package.json'],
@@ -215,6 +207,10 @@ await new GuideCommand({
 			})
 			it('keeps behavioral interfaces and implementing classes in parity', () => {
 				expect(report.methods.filter((finding) => finding.spec === entry.spec)).toEqual([])
+			})
+
+			it('keeps documented method groups aligned with declared behavioral types', () => {
+				expect(report.declarations.filter((finding) => finding.spec === entry.spec)).toEqual([])
 			})
 
 			// The shared report compares summaries and titled examples. Choose the authority
