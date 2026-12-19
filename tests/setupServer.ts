@@ -1,4 +1,4 @@
-import type { Matrix, MatrixTransitionOptions } from '@orkestrel/test'
+import type { Matrix, MatrixTransitionOptions, TLACase } from '@orkestrel/test'
 import { resolveRoot } from '@orkestrel/test'
 import { readMatrix } from '@orkestrel/test/server'
 import { fileURLToPath } from 'node:url'
@@ -57,3 +57,44 @@ export const TABLE_MATRIX_SPOKEN: ReadonlyArray<readonly [RegExp, readonly strin
 export function readTableMatrix(): Matrix {
 	return readMatrix(TABLE_MATRICES_DIRECTORY, 'table')
 }
+
+/** Resolves the directory containing tracked TLA-ts specifications. */
+export const TLA_FIXTURES_DIRECTORY: URL = new URL('tests/fixtures/tla/', WORKSPACE_ROOT)
+
+/** Lists the bounded TLA-ts specifications and planted negative controls for `TableBinding`. */
+export const TLA_CASES: readonly TLACase[] = Object.freeze([
+	Object.freeze({
+		name: 'bindingTimerLifecycle',
+		subjects: Object.freeze(['src/browser/TableBinding.ts']),
+		deadlock: false,
+		invariants: Object.freeze([
+			'noTimersArmedAfterDestroy',
+			'noAnnouncementAfterDestroy',
+			'noStaleAnnouncement',
+			'noConcurrentRender',
+		]),
+		states: 256,
+		controls: Object.freeze([
+			Object.freeze({
+				target: 'noTimersArmedAfterDestroy',
+				from: '\tstate.pendingTimer = false\n\tstate.announceTimer = false',
+				to: '\tstate.pendingTimer = false',
+			}),
+			Object.freeze({
+				target: 'noAnnouncementAfterDestroy',
+				from: "\tstate.pendingCallback = false\n\tif (state.lifecycle === 'destroyed') return",
+				to: '\tstate.pendingCallback = false',
+			}),
+			Object.freeze({
+				target: 'noStaleAnnouncement',
+				from: '\tif (state.scheduledRange !== state.docRange) {\n\t\tstate.pendingTimer = true\n\t\treturn\n\t}',
+				to: "\tif (state.scheduledRange === 'none') return",
+			}),
+			Object.freeze({
+				target: 'noConcurrentRender',
+				from: '\tif (state.rendering) {\n\t\tstate.pendingTimer = true\n\t\treturn\n\t}',
+				to: '\tif (state.renderDepth > 1) return',
+			}),
+		]),
+	}),
+])
