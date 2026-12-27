@@ -540,12 +540,15 @@ export class TableBinding implements TableBindingInterface {
 			if (
 				input instanceof HTMLInputElement &&
 				(input.closest('table') === null || input.closest('table') === this.#element)
-			)
+			) {
 				this.#check(
 					input,
 					view.length > 0 && selected === view.length,
 					selected > 0 && selected < view.length,
 				)
+				this.#disable(input, keys.length === 0)
+				if (this.destroyed) return
+			}
 	}
 
 	#scoped(selector: string): readonly HTMLElement[] {
@@ -555,12 +558,16 @@ export class TableBinding implements TableBindingInterface {
 		})
 	}
 
-	#disable(button: HTMLButtonElement, disabled: boolean, sibling?: HTMLButtonElement): void {
-		if (disabled && this.#element.ownerDocument.activeElement === button) {
+	#disable(
+		control: HTMLButtonElement | HTMLInputElement,
+		disabled: boolean,
+		sibling?: HTMLButtonElement,
+	): void {
+		if (disabled && this.#element.ownerDocument.activeElement === control) {
 			if (sibling !== undefined) sibling.focus({ preventScroll: true })
 			else this.#focusTable()
 		}
-		if (!this.destroyed) this.#attribute(button, 'disabled', disabled ? '' : null)
+		if (!this.destroyed) this.#attribute(control, 'disabled', disabled ? '' : null)
 	}
 
 	#value(control: HTMLSelectElement | HTMLOutputElement, value: string): void {

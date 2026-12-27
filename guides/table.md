@@ -140,7 +140,8 @@ error without render success; refresh retries. Arbitrary callback effects are no
 Native hooks use real controls: a header button with data-table-sort naming the column, a row
 checkbox with data-table-select, a row button with data-table-expand, and a scope checkbox with
 data-table-page. Scope defaults to the table. Use a scope dedicated to that table for an external
-controls. It selects or clears only current view keys; off-page selection stays selected.
+controls. It selects or clears only current view keys; off-page selection stays selected. An empty
+view disables it.
 Sort clicks cycle ascending, descending, and absent, replacing the primary order. Programmatic
 multi-sort remains intact and is described on each sorted header button. The sort event carries
 a cancelable CustomEvent whose detail is the proposed order array; preventDefault vetoes before
