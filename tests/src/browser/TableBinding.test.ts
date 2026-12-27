@@ -646,12 +646,14 @@ describe('TableBinding', () => {
 				cedar.insertCell().append(nested)
 				grid.pagination.move(2)
 				binding.refresh()
-				expect(cedar.isConnected).toBe(false)
+				expect(cedar.isConnected).toBe(authored)
+				expect(cedar.hidden).toBe(authored)
 				grid.selection.clear()
 				grid.expansion.clear()
 				grid.pagination.move(1)
 				binding.refresh()
 				expect(body.rows[0]).toBe(cedar)
+				expect(cedar.hidden).toBe(false)
 				expect(checkbox.checked).toBe(false)
 				expect(button.getAttribute('aria-expanded')).toBe('false')
 				expect(button.hasAttribute('aria-controls')).toBe(false)
@@ -751,7 +753,7 @@ describe('TableBinding', () => {
 		}
 	})
 
-	it('admits external rows and cells atomically, observes detached rows, and keeps key state on cell omission', async () => {
+	it('admits external rows and cells atomically, observes hidden rows, and keeps key state on cell omission', async () => {
 		const { root, element, body } = createNativeTableFixture(true)
 		const projection = readTable(element)
 		const grid = createGrid(projection.schema, { rows: projection.rows })
@@ -772,7 +774,7 @@ describe('TableBinding', () => {
 			binding.refresh()
 			requireValue(cedar.querySelector('[data-table-column="name"]')).textContent = 'Cedar edited'
 			await waitForCondition(
-				'detached edit reaches core',
+				'hidden edit reaches core',
 				() => grid.rows.row('cedar')?.['name'] === 'Cedar edited',
 			)
 			grid.filter.remove()
@@ -880,6 +882,84 @@ describe('TableBinding', () => {
 		}
 	})
 
+	it.each([
+		{ view: 'a filter', limit: undefined, text: 'Ash' },
+		{ view: 'a page', limit: 1, text: '' },
+	])(
+		'admits a row that the page inserts before a row that $view hides',
+		async ({ limit, text }) => {
+			const { root, element, body } = createNativeTableFixture(true)
+			const projection = readTable(element)
+			const grid = createGrid(projection.schema, { rows: projection.rows })
+			const binding = createTableBinding(element, grid)
+			try {
+				const birch = requireValue(body.rows[2])
+				grid.filter.set({ column: 'name', operator: 'contains', text })
+				grid.pagination.resize(limit)
+				binding.refresh()
+				const added = document.createElement('tr')
+				added.setAttribute('data-table-key', 'elm')
+				renderTableFixtureRow(added, { id: 'elm', name: 'Elm', age: 50 })
+				body.insertBefore(added, birch)
+				await waitForCondition('added row reaches core', () => grid.rows.row('elm') !== undefined)
+				grid.filter.remove()
+				grid.pagination.resize(undefined)
+				binding.refresh()
+				expect(readTableFixtureKeys(body)).toStrictEqual(['cedar', 'ash', 'birch', 'elm'])
+				expect(Array.from(body.rows).filter((row) => row.hidden)).toStrictEqual([])
+			} finally {
+				binding.destroy()
+				root.remove()
+			}
+		},
+	)
+
+	it.each([
+		{ view: 'a filter', limit: undefined, text: 'Ash' },
+		{ view: 'a page', limit: 1, text: '' },
+	])('drops a row that the page removes while $view hides it', async ({ limit, text }) => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		try {
+			const birch = requireValue(body.rows[2])
+			grid.filter.set({ column: 'name', operator: 'contains', text })
+			grid.pagination.resize(limit)
+			binding.refresh()
+			birch.remove()
+			await waitForCondition('removed row leaves core', () => grid.rows.row('birch') === undefined)
+			grid.filter.remove()
+			grid.pagination.resize(undefined)
+			binding.refresh()
+			expect(readTableFixtureKeys(body)).toStrictEqual(['cedar', 'ash'])
+			expect([birch.isConnected, birch.hidden]).toStrictEqual([false, false])
+		} finally {
+			binding.destroy()
+			root.remove()
+		}
+	})
+
+	it('leaves a row in the other table that the page moved it to', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		try {
+			const other = document.createElement('tbody')
+			root.append(document.createElement('table'))
+			requireValue(root.lastElementChild).append(other)
+			const cedar = requireValue(body.rows[0])
+			other.append(cedar)
+			await waitForCondition('moved row leaves core', () => grid.rows.row('cedar') === undefined)
+			binding.refresh()
+			expect(cedar.parentElement).toBe(other)
+		} finally {
+			binding.destroy()
+			root.remove()
+		}
+	})
+
 	it('preserves external cell writes made beside a reorder or inside a detail callback', async () => {
 		const { root, element, body } = createNativeTableFixture(true)
 		const projection = readTable(element)
@@ -940,6 +1020,198 @@ describe('TableBinding', () => {
 			expect(grid.destroyed).toBe(false)
 		} finally {
 			binding.destroy()
+			root.remove()
+		}
+	})
+
+	it('keeps key, selection, and expansion when the page moves a hidden row in one task', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { detail: renderTableFixtureDetail })
+		const renders = createRecorder()
+		try {
+			const cedar = requireValue(body.rows[0])
+			const birch = requireValue(body.rows[2])
+			grid.selection.select('birch')
+			grid.expansion.expand('birch')
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			binding.refresh()
+			expect(birch.hidden).toBe(true)
+			binding.emitter.on('render', renders.handler)
+			birch.remove()
+			body.insertBefore(birch, cedar)
+			await waitForCondition('moved hidden row settles', () => renders.count === 1)
+			expect(grid.rows.row('birch')).toStrictEqual({ id: 'birch', name: 'Birch', age: 40 })
+			expect(grid.selection.keys.has('birch')).toBe(true)
+			expect(grid.expansion.keys.has('birch')).toBe(true)
+			expect(birch.hidden).toBe(true)
+			grid.filter.remove()
+			binding.refresh()
+			expect(readTableFixtureKeys(body)).toStrictEqual(['cedar', 'ash', 'birch'])
+			expect(birch.hidden).toBe(false)
+			expect(
+				requireValue(birch.querySelector<HTMLInputElement>('input[data-table-select]')).checked,
+			).toBe(true)
+			expect(birch.querySelector('[data-table-expand]')?.getAttribute('aria-expanded')).toBe('true')
+			expect(birch.nextElementSibling?.textContent).toBe('Details for Birch')
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('preserves an authored hidden attribute across view changes and teardown', () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const cedar = requireValue(body.rows[0])
+		const ash = requireValue(body.rows[1])
+		const birch = requireValue(body.rows[2])
+		cedar.setAttribute('hidden', 'until-found')
+		ash.setAttribute('hidden', '')
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		try {
+			expect(cedar.getAttribute('hidden')).toBe('until-found')
+			expect(ash.getAttribute('hidden')).toBe('')
+			expect(birch.hasAttribute('hidden')).toBe(false)
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			binding.refresh()
+			expect(ash.getAttribute('hidden')).toBe('')
+			expect(cedar.getAttribute('hidden')).toBe('')
+			expect(birch.getAttribute('hidden')).toBe('')
+			grid.filter.remove()
+			binding.refresh()
+			expect(cedar.getAttribute('hidden')).toBe('until-found')
+			expect(ash.getAttribute('hidden')).toBe('')
+			expect(birch.hasAttribute('hidden')).toBe(false)
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			binding.refresh()
+			binding.destroy()
+			expect(cedar.getAttribute('hidden')).toBe('until-found')
+			expect(ash.getAttribute('hidden')).toBe('')
+			expect(birch.hasAttribute('hidden')).toBe(false)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('orders visible rows and expanded details before hidden rows in store order', () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { detail: renderTableFixtureDetail })
+		try {
+			const cedar = requireValue(body.rows[0])
+			const ash = requireValue(body.rows[1])
+			const birch = requireValue(body.rows[2])
+			grid.expansion.expand(['ash', 'cedar', 'birch'])
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			binding.refresh()
+			expect(Array.from(body.rows).map((row) => row.getAttribute('data-table-key'))).toStrictEqual([
+				'ash',
+				null,
+				'cedar',
+				'birch',
+			])
+			expect(body.rows[0]).toBe(ash)
+			expect(body.rows[1]?.textContent).toBe('Details for Ash')
+			expect(body.rows[2]).toBe(cedar)
+			expect(body.rows[3]).toBe(birch)
+			expect(Array.from(body.rows).map((row) => row.hidden)).toStrictEqual([
+				false,
+				false,
+				true,
+				true,
+			])
+			grid.filter.remove()
+			grid.filter.set({ column: 'age', operator: 'between', minimum: 20, maximum: 30 })
+			grid.sort.set({ column: 'name', direction: 'ascending' })
+			binding.refresh()
+			expect(Array.from(body.rows).map((row) => row.getAttribute('data-table-key'))).toStrictEqual([
+				'ash',
+				null,
+				'cedar',
+				null,
+				'birch',
+			])
+			expect(body.rows[1]?.textContent).toBe('Details for Ash')
+			expect(body.rows[3]?.textContent).toBe('Details for Cedar')
+			expect(Array.from(body.rows).map((row) => row.hidden)).toStrictEqual([
+				false,
+				false,
+				false,
+				false,
+				true,
+			])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('moves focus to the named table before a filter hides the focused row', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		try {
+			const cedar = requireValue(body.rows[0])
+			const button = requireValue(
+				cedar.querySelector<HTMLButtonElement>('button[data-table-expand]'),
+			)
+			const blurred = createRecorder<readonly [boolean, EventTarget | null]>()
+			button.addEventListener('blur', (event) =>
+				blurred.handler(cedar.hasAttribute('hidden'), event.relatedTarget),
+			)
+			button.focus()
+			expect(document.activeElement).toBe(button)
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			binding.refresh()
+			expect(document.activeElement).toBe(element)
+			expect(cedar.isConnected).toBe(true)
+			expect(cedar.hidden).toBe(true)
+			expect(blurred.calls).toStrictEqual([[false, element]])
+			await waitForDelay(10)
+			expect(document.activeElement).toBe(element)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('writes nothing to the body when refresh has nothing to change', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { detail: renderTableFixtureDetail })
+		const mutations = createRecorder<readonly [readonly MutationRecord[]]>()
+		const observer = new MutationObserver(mutations.handler)
+		try {
+			grid.filter.set({ column: 'age', operator: 'between', minimum: 20, maximum: 30 })
+			grid.expansion.expand('cedar')
+			grid.selection.select('ash')
+			binding.refresh()
+			observer.observe(body, {
+				childList: true,
+				attributes: true,
+				characterData: true,
+				subtree: true,
+			})
+			binding.refresh()
+			binding.refresh()
+			await waitForDelay()
+			expect(mutations.count).toBe(0)
+			expect(observer.takeRecords()).toHaveLength(0)
+		} finally {
+			observer.disconnect()
+			binding.destroy()
+			grid.destroy()
 			root.remove()
 		}
 	})

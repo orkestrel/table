@@ -110,18 +110,25 @@ const grid = createGrid(projection.schema, { rows: projection.rows })
 const binding = createTableBinding(element, grid)
 grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
 binding.refresh()
-element.tBodies[0]?.rows.length // 1
+element.tBodies[0]?.rows.length // 2: visible rows first, hidden rows after
+element.tBodies[0]?.rows[1]?.hidden // true
 binding.destroy()
-element.tBodies[0]?.rows.length // 2: restored in core store order
+element.tBodies[0]?.rows[1]?.hidden // false: restored in core store order
 grid.destroyed // false
 element.remove()
 ```
 
 The binding validates the entire authored read before changing core rows. External inserts,
 removals, and cell edits reach the document; an invalid read emits error and writes nothing.
-Detached rows remain observed while their keys live. Authored mode owns cell values in the DOM;
+In authored mode, each row of the store stays a child of the body so a page that owns its rows,
+such as a keyed list of a framework, can insert before or remove a row that the view hides. The
+binding places visible rows and their details first, then off-view rows in store order with the
+`hidden` attribute, and restores each row's authored `hidden` value when it enters the view or
+leaves the binding. A script that reads the rows of the body, such as an export, skips the rows
+with `hidden`. Authored mode owns cell values in the DOM;
 use the core managers for the view, and edit authored cells to change values. Model mode owns
-values in the document and requires an empty body and a row callback. That callback receives
+values in the document, removes off-view rows from the body, and requires an empty body and a row
+callback. That callback receives
 the retained row first and its value second. It only patches contents, and runs on creation or
 value change. Sort, selection, filtering, expansion, and pagination do not rerun it.
 
@@ -201,10 +208,11 @@ scope.remove()
 
 Rendering coalesces on a later task, including writes during callbacks. Rows and child controls
 retain identity across the view. Reorders use native state-preserving movement when available;
-focus is restored on fallback moves. When a focused row leaves the view, focus moves to the named
-table. An already focused external control keeps focus. Destroy disconnects scheduling, observers,
-and listeners, restores attributes still carrying the binding's values, removes details, and
-returns retained authored rows in core order while retaining a connected focused control. A caller's
+focus is restored on fallback moves. When the view hides a focused row, focus moves to the named
+table before the row is hidden or removed. An already focused external control keeps focus. Destroy
+disconnects scheduling, observers, and listeners, restores attributes still carrying the binding's
+values (including each row's authored `hidden` value), removes details, and orders authored rows in
+core store order while retaining a connected focused control. A caller's
 deliberate focus choice outside the row remains untouched. Model rows remain an inert final snapshot. The
 borrowed document stays live.
 

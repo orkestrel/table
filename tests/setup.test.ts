@@ -274,6 +274,8 @@ describe('root test setup', () => {
 		expect(FILTER_OPERATORS).toStrictEqual(['contains', 'between', 'equals'])
 		expect(BINDING_LIFECYCLE_STATES).toContain('bound')
 		expect(BINDING_LIFECYCLE_EVENTS).toContain('click-move')
+		expect(BINDING_LIFECYCLE_EVENTS).toContain('dom-insert-hidden')
+		expect(BINDING_LIFECYCLE_EVENTS).toContain('dom-remove-hidden')
 		expect(BINDING_OWNERSHIPS).toStrictEqual(['authored', 'model'])
 		expect(BINDING_LIFECYCLE_GUARDS).toHaveLength(6)
 		expect(TABLE_BROWSER_SUBJECTS.length).toBeGreaterThan(0)

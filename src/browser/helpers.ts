@@ -50,7 +50,7 @@ export function readTableSchema(element: HTMLTableElement): GridSchema {
 
 /** Reads explicit keys and declared direct cells against a core schema.
  * @param schema - The declared columns and identity column.
- * @param elements - Data rows belonging to one table, including retained detached rows.
+ * @param elements - Data rows belonging to one table, including rows the view hides.
  * @returns Validated rows in the supplied order.
  * @throws A binding error for duplicate keys, undeclared cells, or malformed values.
  */

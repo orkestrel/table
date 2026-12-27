@@ -80,9 +80,43 @@ describe('native table fixtures', () => {
 				ownership: 'authored',
 				input: 'valid',
 			},
+			{
+				surface: 'browser',
+				from: 'paged',
+				event: 'dom-insert-hidden',
+				ownership: 'authored',
+				input: 'valid',
+			},
+			{
+				surface: 'browser',
+				from: 'empty',
+				event: 'dom-insert-hidden',
+				ownership: 'authored',
+				input: 'valid',
+			},
+			{
+				surface: 'browser',
+				from: 'paged',
+				event: 'dom-remove-hidden',
+				ownership: 'authored',
+				input: 'valid',
+			},
+			{
+				surface: 'browser',
+				from: 'empty',
+				event: 'dom-remove-hidden',
+				ownership: 'authored',
+				input: 'valid',
+			},
 		])
-		expect(collected).toHaveLength(1)
-		expect(collected[0]?.observed).toStrictEqual({ to: 'destroyed', outcome: 'applied' })
+		expect(collected).toHaveLength(5)
+		expect(collected.map((entry) => entry.observed)).toStrictEqual([
+			{ to: 'destroyed', outcome: 'applied' },
+			{ to: 'paged', outcome: 'applied' },
+			{ to: 'empty', outcome: 'applied' },
+			{ to: 'bound', outcome: 'applied' },
+			{ to: 'empty', outcome: 'applied' },
+		])
 		expect(buildTableBrowserScenarios().length).toBeGreaterThan(0)
 	})
 })

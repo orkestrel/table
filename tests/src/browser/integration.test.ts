@@ -81,10 +81,16 @@ describe('browser integration', () => {
 		try {
 			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
 			binding.refresh()
-			expect(element.tBodies[0]?.rows).toHaveLength(1)
+			expect(element.tBodies[0]?.rows).toHaveLength(2)
 			expect(element.tBodies[0]?.rows[0]?.getAttribute('data-table-key')).toBe('ash')
+			expect(element.tBodies[0]?.rows[0]?.hidden).toBe(false)
+			expect(element.tBodies[0]?.rows[1]?.getAttribute('data-table-key')).toBe('cedar')
+			expect(element.tBodies[0]?.rows[1]?.hidden).toBe(true)
 			binding.destroy()
 			expect(element.tBodies[0]?.rows).toHaveLength(2)
+			expect(Array.from(element.tBodies[0]?.rows ?? []).filter((row) => row.hidden)).toStrictEqual(
+				[],
+			)
 			expect(grid.destroyed).toBe(false)
 		} finally {
 			binding.destroy()
@@ -96,7 +102,8 @@ describe('browser integration', () => {
 		const teardown = createTeardown()
 		try {
 			await expect(
-				executeScenarios(buildTableBrowserScenarios(), () => {
+				executeScenarios(buildTableBrowserScenarios(), async () => {
+					await teardown.destroy()
 					const harness = createTableBrowserHarness('authored')
 					teardown.add(() => harness.destroy())
 					return harness

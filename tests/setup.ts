@@ -370,6 +370,8 @@ export type BindingLifecycleEvent =
 	| 'click-expand'
 	| 'change-select'
 	| 'dom-mutate'
+	| 'dom-insert-hidden'
+	| 'dom-remove-hidden'
 	| 'filter-empty'
 	| 'filter-clear'
 	| 'destroy'
@@ -442,6 +444,8 @@ export const BINDING_LIFECYCLE_EVENTS: readonly BindingLifecycleEvent[] = Object
 	'click-expand',
 	'change-select',
 	'dom-mutate',
+	'dom-insert-hidden',
+	'dom-remove-hidden',
 	'filter-empty',
 	'filter-clear',
 	'destroy',

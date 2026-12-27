@@ -27,7 +27,6 @@ export class TableBinding implements TableBindingInterface {
 	readonly #values = new Map<string, GridRow>()
 	readonly #details = new Map<string, HTMLTableRowElement>()
 	readonly #detailValues = new Map<string, GridRow>()
-	readonly #visible = new Set<HTMLTableRowElement>()
 	readonly #attributes = new Map<
 		Element,
 		Map<string, { readonly original: string | null; value: string | null }>
@@ -172,11 +171,14 @@ export class TableBinding implements TableBindingInterface {
 		this.#subscriptions.length = 0
 		for (const detail of this.#details.values()) detail.remove()
 		if (this.#options.row === undefined) {
+			const restored: HTMLTableRowElement[] = []
 			for (const row of this.#document.rows.rows()) {
 				const key = extractGridKey(this.#document.schema, row)
 				const node = key === undefined ? undefined : this.#rows.get(key)
-				if (node !== undefined) this.#place(node, null)
+				if (node !== undefined) restored.push(node)
 			}
+			for (const [index, node] of restored.entries())
+				if (this.#body.rows[index] !== node) this.#place(node, this.#body.rows[index] ?? null)
 		}
 		for (const element of this.#attributes.keys()) this.#release(element)
 		for (const input of this.#checks.keys()) this.#release(input)
@@ -190,7 +192,6 @@ export class TableBinding implements TableBindingInterface {
 		this.#attributes.clear()
 		this.#checks.clear()
 		this.#controlValues.clear()
-		this.#visible.clear()
 		this.#records = []
 		this.#emitter.destroy()
 	}
@@ -221,15 +222,6 @@ export class TableBinding implements TableBindingInterface {
 				'datetime',
 			],
 		})
-		for (const node of this.#rows.values())
-			if (node.parentElement !== this.#body)
-				this.#observer.observe(node, {
-					childList: true,
-					characterData: true,
-					subtree: true,
-					attributes: true,
-					attributeFilter: ['data-table-key', 'data-table-column', 'value', 'datetime'],
-				})
 	}
 
 	#validateSchema(): void {
@@ -253,13 +245,8 @@ export class TableBinding implements TableBindingInterface {
 
 	#reconcile(): void {
 		this.#validateSchema()
-		const retained = Array.from(this.#rows).filter(
-			([, node]) => !this.#visible.has(node) || node.parentElement === this.#body,
-		)
-		const elements = retained.map(([, node]) => node)
-		for (const node of this.#body.rows)
-			if (!elements.includes(node) && !Array.from(this.#details.values()).includes(node))
-				elements.push(node)
+		const details = new Set(this.#details.values())
+		const elements = Array.from(this.#body.rows).filter((node) => !details.has(node))
 		const rows = readTableRows(this.#document.schema, elements)
 		this.#records = []
 		const keys = new Set(this.#keys(rows))
@@ -282,22 +269,26 @@ export class TableBinding implements TableBindingInterface {
 		for (const [index, row] of rows.entries()) {
 			const key = extractGridKey(this.#document.schema, row)
 			const node = elements[index]
-			if (key !== undefined && node !== undefined) this.#rows.set(key, node)
+			if (key !== undefined && node !== undefined) {
+				const previous = this.#rows.get(key)
+				if (previous !== undefined && previous !== node) this.#release(previous)
+				this.#rows.set(key, node)
+			}
 		}
 	}
 
 	#render(): void {
 		const active = this.#element.ownerDocument.activeElement
-		const focused =
-			active instanceof HTMLElement &&
-			[...this.#rows.values(), ...this.#details.values()].some((row) => row.contains(active))
-				? active
+		const focusedRow =
+			active instanceof HTMLElement
+				? [...this.#rows.values(), ...this.#details.values()].find((row) => row.contains(active))
 				: undefined
+		const focused = active instanceof HTMLElement && focusedRow !== undefined ? active : undefined
 		const stored = this.#document.rows.rows()
 		const keys = new Set(this.#keys(stored))
 		for (const [key, node] of this.#rows)
 			if (!keys.has(key)) {
-				this.#place(node)
+				if (node.parentElement === this.#body) this.#place(node)
 				this.#release(node)
 				const detail = this.#details.get(key)
 				if (detail !== undefined) this.#place(detail)
@@ -306,8 +297,10 @@ export class TableBinding implements TableBindingInterface {
 				this.#details.delete(key)
 				this.#detailValues.delete(key)
 			}
+		const authored = this.#options.row === undefined
 		const view = this.#document.view
 		const ordered: HTMLTableRowElement[] = []
+		const visible = new Set<HTMLTableRowElement>()
 		for (const row of view) {
 			const key = extractGridKey(this.#document.schema, row)
 			if (key === undefined) continue
@@ -318,25 +311,50 @@ export class TableBinding implements TableBindingInterface {
 				this.#values.set(key, row)
 			}
 			ordered.push(node)
+			visible.add(node)
 			const detail = this.#detail(key, row)
 			if (this.destroyed) return
-			if (detail !== undefined) ordered.push(detail)
+			if (detail !== undefined) {
+				ordered.push(detail)
+				visible.add(detail)
+			}
 			this.#controls(node, key, detail)
 		}
-		for (const node of [...this.#rows.values(), ...this.#details.values()])
-			if (!ordered.includes(node) && node.parentElement === this.#body) this.#place(node)
+		const hidden: HTMLTableRowElement[] = []
+		if (authored) {
+			for (const row of stored) {
+				const key = extractGridKey(this.#document.schema, row)
+				if (key === undefined) continue
+				const node = this.#rows.get(key)
+				if (node !== undefined && !visible.has(node)) {
+					ordered.push(node)
+					hidden.push(node)
+				}
+			}
+		}
+		const outside = focusedRow !== undefined && !visible.has(focusedRow)
+		if (outside) {
+			this.#restoreFocus(focused, true)
+			if (this.destroyed) return
+		}
+		if (authored) {
+			for (const node of visible) this.#restoreAttribute(node, 'hidden')
+			for (const node of hidden) this.#attribute(node, 'hidden', '')
+		}
+		const kept = new Set(ordered)
+		for (const node of this.#rows.values())
+			if (!kept.has(node) && node.parentElement === this.#body) this.#place(node)
+		for (const detail of this.#details.values())
+			if (!kept.has(detail) && detail.parentElement === this.#body) this.#place(detail)
 		for (const [index, node] of ordered.entries())
 			if (this.#body.rows[index] !== node) this.#place(node, this.#body.rows[index] ?? null)
-		this.#visible.clear()
-		for (const node of this.#rows.values())
-			if (node.parentElement === this.#body) this.#visible.add(node)
 		this.#headers()
 		if (this.destroyed) return
 		this.#pages(view)
 		if (this.destroyed) return
 		this.#pager()
 		if (this.destroyed) return
-		this.#restoreFocus(focused, true)
+		if (!outside) this.#restoreFocus(focused)
 		this.#observe()
 		if (this.#records.length > 0) this.#enqueue()
 	}
@@ -362,15 +380,14 @@ export class TableBinding implements TableBindingInterface {
 	}
 
 	#restoreFocus(focused: HTMLElement | undefined, hidden = false): void {
-		if (
-			focused !== undefined &&
-			this.#element.ownerDocument.activeElement !== focused &&
-			(this.#element.ownerDocument.activeElement === this.#element.ownerDocument.body ||
-				this.#element.ownerDocument.activeElement === null)
-		) {
-			if (focused.isConnected) focused.focus({ preventScroll: true })
-			else if (hidden) this.#focusTable()
+		if (focused === undefined) return
+		const active = this.#element.ownerDocument.activeElement
+		const lost = active === this.#element.ownerDocument.body || active === null
+		if (hidden) {
+			if (active === focused || lost) this.#focusTable()
+			return
 		}
+		if (active !== focused && lost && focused.isConnected) focused.focus({ preventScroll: true })
 	}
 
 	#focusTable(): void {
@@ -420,15 +437,22 @@ export class TableBinding implements TableBindingInterface {
 		else if (element.getAttribute(name) !== value) element.setAttribute(name, value)
 	}
 
+	#restoreAttribute(element: Element, name: string): void {
+		const attributes = this.#attributes.get(element)
+		const entry = attributes?.get(name)
+		if (attributes === undefined || entry === undefined) return
+		if (element.getAttribute(name) === entry.value) {
+			if (entry.original === null) element.removeAttribute(name)
+			else element.setAttribute(name, entry.original)
+		}
+		attributes.delete(name)
+		if (attributes.size === 0) this.#attributes.delete(element)
+	}
+
 	#release(root: Element): void {
 		for (const [element, attributes] of this.#attributes)
 			if (root.contains(element)) {
-				for (const [name, entry] of attributes)
-					if (element.getAttribute(name) === entry.value) {
-						if (entry.original === null) element.removeAttribute(name)
-						else element.setAttribute(name, entry.original)
-					}
-				this.#attributes.delete(element)
+				for (const name of attributes.keys()) this.#restoreAttribute(element, name)
 			}
 		for (const [input, state] of this.#checks)
 			if (root.contains(input)) {

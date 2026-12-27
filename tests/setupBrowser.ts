@@ -64,7 +64,7 @@ export function renderTableFixtureDetail(element: HTMLTableRowElement, row: Grid
 
 /** Reads data-row identities without counting generated detail rows.
  * @param body - The fixture body.
- * @returns Visible data keys.
+ * @returns Data keys in body order.
  */
 export function readTableFixtureKeys(body: HTMLTableSectionElement): readonly string[] {
 	return Array.from(body.rows).flatMap((row) => {
@@ -354,6 +354,30 @@ export class TableBrowserHarness {
 				if (before === 'destroyed' || this.#ownership === 'model') return 'ignored'
 				return this.#errors.count > 0 ? 'refused' : 'applied'
 			}
+			case 'dom-insert-hidden': {
+				if (before === 'destroyed' || this.#ownership === 'model') return 'ignored'
+				const hidden = Array.from(body.rows).find((row) => row.hidden)
+				if (hidden === undefined) return 'ignored'
+				const inserted = document.createElement('tr')
+				inserted.setAttribute('data-table-key', 'elm')
+				renderTableFixtureRow(inserted, { id: 'elm', name: 'Elm', age: 25 })
+				if (input === 'fault') {
+					requireValue(inserted.querySelector('[data-table-column="age"]')).textContent = 'bad'
+				}
+				body.insertBefore(inserted, hidden)
+				await waitForCondition('inserted row observed', () => inserted.isConnected)
+				binding.refresh()
+				return this.#errors.count > 0 ? 'refused' : 'applied'
+			}
+			case 'dom-remove-hidden': {
+				if (before === 'destroyed' || this.#ownership === 'model') return 'ignored'
+				const hidden = Array.from(body.rows).find((row) => row.hidden)
+				if (hidden === undefined) return 'ignored'
+				hidden.remove()
+				await waitForCondition('removed row leaves body', () => !hidden.isConnected)
+				binding.refresh()
+				return this.#errors.count > 0 ? 'refused' : 'applied'
+			}
 			case 'filter-empty': {
 				if (before === 'destroyed') return 'ignored'
 				const hadRows = grid.count > 0
@@ -512,6 +536,36 @@ export function buildTableBrowserScenarios(): ReadonlyArray<
 		},
 		{
 			transition: {
+				name: 'paged admits a row inserted before a hidden row and stays paged',
+				from: 'paged',
+				event: 'dom-insert-hidden',
+				to: 'paged',
+			},
+			arrange: (harness) => harness.arrange('paged'),
+			act: async (harness) => {
+				await harness.act('dom-insert-hidden', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
+				name: 'paged drops a removed hidden row and enters bound',
+				from: 'paged',
+				event: 'dom-remove-hidden',
+				to: 'bound',
+			},
+			arrange: (harness) => harness.arrange('paged'),
+			act: async (harness) => {
+				await harness.act('dom-remove-hidden', 'valid')
+			},
+			assert: (harness, to) => {
+				if (harness.state !== to) throw new Error(`Expected ${to}, received ${harness.state}`)
+			},
+		},
+		{
+			transition: {
 				name: 'bound releases resources into terminal destroyed',
 				from: 'bound',
 				event: 'destroy',
@@ -551,6 +605,8 @@ function readBindingEvent(name: string): BindingLifecycleEvent {
 		case 'click-expand':
 		case 'change-select':
 		case 'dom-mutate':
+		case 'dom-insert-hidden':
+		case 'dom-remove-hidden':
 		case 'filter-empty':
 		case 'filter-clear':
 		case 'destroy':

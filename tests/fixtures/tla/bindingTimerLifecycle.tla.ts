@@ -1,5 +1,5 @@
-// Traces: src/browser/TableBinding.ts:138-204
-// Traces: src/browser/TableBinding.ts:562-615
+// Traces: src/browser/TableBinding.ts:137-205
+// Traces: src/browser/TableBinding.ts:586-639
 
 interface BindingTimerLifecycleState {
 	lifecycle: 'live' | 'destroyed'
