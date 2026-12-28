@@ -1981,6 +1981,26 @@ describe('TableBinding', () => {
 		}
 	})
 
+	it('keeps the row limit that a person chose when the binding is destroyed', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const limit = requireValue(root.querySelector<HTMLSelectElement>('select[data-table-limit]'))
+		limit.value = '1'
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			await userEvent.selectOptions(limit, '2')
+			binding.refresh()
+			expect(grid.pagination.limit).toBe(2)
+			binding.destroy()
+			expect(limit.value).toBe('2')
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
 	it('leaves out scoped controls that belong to a nested table inside the bound table body', () => {
 		const { root, element, body } = createNativeTableFixture(true)
 		const projection = readTable(element)
