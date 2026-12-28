@@ -10,6 +10,9 @@ import type {
 	FilterFieldEvent,
 	FilterFieldPrior,
 	FilterFieldText,
+	RowPlaceAct,
+	RowPlaceFollower,
+	RowPlaceView,
 } from './setup.js'
 import { createRecorder, requireValue, waitForCondition } from '@orkestrel/test'
 import { render } from '@orkestrel/test/browser'
@@ -69,6 +72,17 @@ export function renderTableFixtureRow(element: HTMLTableRowElement, row: GridRow
  */
 export function renderTableFixtureDetail(element: HTMLTableRowElement, row: GridRow): void {
 	requireValue(element.cells[0]).textContent = `Details for ${row['name']}`
+}
+
+/** Creates an authored fixture row element carrying its explicit key and cells.
+ * @param row - The row values to render.
+ * @returns A detached table row element.
+ */
+export function createTableFixtureRow(row: GridRow): HTMLTableRowElement {
+	const element = document.createElement('tr')
+	element.setAttribute('data-table-key', String(row['id'] ?? ''))
+	renderTableFixtureRow(element, row)
+	return element
 }
 
 /** Reads data-row identities without counting generated detail rows.
@@ -564,6 +578,65 @@ export function collectTableFilterFieldCases(
 	return subjects.map((subject) => driveTableFilterFieldCase(subject))
 }
 
+/** Drives one `row-place` subject against an authored `TableBinding` and returns its `MatrixCase`. */
+export function driveTableRowPlaceCase(subject: MatrixSubject): MatrixCase {
+	if (!isRowPlaceAct(subject.act)) {
+		throw new Error(`Unknown row-place act: ${String(subject.act)}`)
+	}
+	if (!isRowPlaceFollower(subject.follower)) {
+		throw new Error(`Unknown row-place follower: ${String(subject.follower)}`)
+	}
+	if (!isRowPlaceView(subject.view)) {
+		throw new Error(`Unknown row-place view: ${String(subject.view)}`)
+	}
+	const act = subject.act
+	const follower = subject.follower
+	const view = subject.view
+	const { root, element, body } = createNativeTableFixture(true)
+	const cedar = requireValue(body.rows[0])
+	const ash = requireValue(body.rows[1])
+	const birch = requireValue(body.rows[2])
+	const projection = readTable(element)
+	const grid = createGrid(projection.schema, { rows: projection.rows })
+	const binding = createTableBinding(element, grid, { detail: renderTableFixtureDetail })
+	try {
+		const setup = arrangeRowPlaceSubject(grid, binding, view, follower, act, { cedar, ash, birch })
+		const target =
+			act === 'insert' ? createTableFixtureRow({ id: 'elm', name: 'Elm', age: 25 }) : setup.moved
+		if (setup.before === null) body.append(target)
+		else body.insertBefore(target, setup.before)
+		binding.refresh()
+		const storeKeys = grid.rows.rows().map((row) => String(row['id']))
+		const viewKeys = grid.view.map((row) => String(row['id']))
+		const sorted = view !== 'sorted' || viewKeys.join(',') === [...storeKeys].toSorted().join(',')
+		const subjectKey = act === 'insert' ? 'elm' : setup.movedKey
+		const position = storeKeys.indexOf(subjectKey)
+		const place = !sorted
+			? 'unsorted'
+			: setup.followerKey !== undefined && storeKeys[position + 1] === setup.followerKey
+				? 'before'
+				: position === storeKeys.length - 1
+					? 'end'
+					: `index-${position}`
+		return {
+			label: `row-place/${act}/${follower}/${view}`,
+			subject,
+			observed: { place },
+		}
+	} finally {
+		binding.destroy()
+		grid.destroy()
+		root.remove()
+	}
+}
+
+/** Collects observed `MatrixCase` entries for every `row-place` subject in the browser. */
+export function collectTableRowPlaceCases(
+	subjects: readonly MatrixSubject[],
+): readonly MatrixCase[] {
+	return subjects.map((subject) => driveTableRowPlaceCase(subject))
+}
+
 /** Builds typed `StateScenario` transitions covering `TableBinding` synchronization paths. */
 export function buildTableBrowserScenarios(): ReadonlyArray<
 	StateScenario<BindingLifecycleState, BindingLifecycleEvent, TableBrowserHarness>
@@ -759,4 +832,120 @@ function isFilterFieldText(value: unknown): value is FilterFieldText {
 
 function isFilterFieldColumn(value: unknown): value is FilterFieldColumn {
 	return value === 'declared' || value === 'absent' || value === 'refused'
+}
+
+function isRowPlaceAct(value: unknown): value is RowPlaceAct {
+	return value === 'insert' || value === 'move'
+}
+
+function isRowPlaceFollower(value: unknown): value is RowPlaceFollower {
+	return value === 'shown' || value === 'hidden' || value === 'detail' || value === 'none'
+}
+
+function isRowPlaceView(value: unknown): value is RowPlaceView {
+	return value === 'whole' || value === 'filtered' || value === 'paged' || value === 'sorted'
+}
+
+function arrangeRowPlaceSubject(
+	grid: GridInterface,
+	binding: TableBindingInterface,
+	view: RowPlaceView,
+	follower: RowPlaceFollower,
+	act: RowPlaceAct,
+	nodes: {
+		readonly cedar: HTMLTableRowElement
+		readonly ash: HTMLTableRowElement
+		readonly birch: HTMLTableRowElement
+	},
+): {
+	readonly before: Element | null
+	readonly followerKey: string | undefined
+	readonly moved: HTMLTableRowElement
+	readonly movedKey: string
+} {
+	if (view === 'whole') {
+		if (follower === 'shown') {
+			return { before: nodes.ash, followerKey: 'ash', moved: nodes.birch, movedKey: 'birch' }
+		}
+		if (follower === 'detail') {
+			grid.expansion.expand('birch')
+			binding.refresh()
+			return {
+				before: requireValue(nodes.birch.nextElementSibling),
+				followerKey: undefined,
+				moved: nodes.cedar,
+				movedKey: 'cedar',
+			}
+		}
+		return { before: null, followerKey: undefined, moved: nodes.cedar, movedKey: 'cedar' }
+	}
+	if (view === 'filtered') {
+		if (follower === 'shown') {
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'r' })
+			binding.refresh()
+			return act === 'insert'
+				? { before: nodes.birch, followerKey: 'birch', moved: nodes.birch, movedKey: 'birch' }
+				: { before: nodes.cedar, followerKey: 'cedar', moved: nodes.birch, movedKey: 'birch' }
+		}
+		grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+		if (follower === 'detail') grid.expansion.expand('ash')
+		binding.refresh()
+		if (follower === 'hidden') {
+			return act === 'insert'
+				? { before: nodes.birch, followerKey: 'birch', moved: nodes.birch, movedKey: 'birch' }
+				: { before: nodes.cedar, followerKey: 'cedar', moved: nodes.birch, movedKey: 'birch' }
+		}
+		if (follower === 'detail') {
+			return {
+				before: requireValue(nodes.ash.nextElementSibling),
+				followerKey: 'cedar',
+				moved: nodes.birch,
+				movedKey: 'birch',
+			}
+		}
+		return { before: null, followerKey: undefined, moved: nodes.cedar, movedKey: 'cedar' }
+	}
+	if (view === 'paged') {
+		if (follower === 'shown') {
+			grid.pagination.resize(2)
+			binding.refresh()
+			return act === 'insert'
+				? { before: nodes.ash, followerKey: 'ash', moved: nodes.ash, movedKey: 'ash' }
+				: { before: nodes.cedar, followerKey: 'cedar', moved: nodes.ash, movedKey: 'ash' }
+		}
+		grid.pagination.resize(1)
+		if (follower === 'detail') grid.expansion.expand('cedar')
+		binding.refresh()
+		if (follower === 'hidden') {
+			return act === 'insert'
+				? { before: nodes.birch, followerKey: 'birch', moved: nodes.birch, movedKey: 'birch' }
+				: { before: nodes.ash, followerKey: 'ash', moved: nodes.birch, movedKey: 'birch' }
+		}
+		if (follower === 'detail') {
+			return {
+				before: requireValue(nodes.cedar.nextElementSibling),
+				followerKey: 'ash',
+				moved: nodes.birch,
+				movedKey: 'birch',
+			}
+		}
+		return { before: null, followerKey: undefined, moved: nodes.cedar, movedKey: 'cedar' }
+	}
+	grid.sort.set({ column: 'name', direction: 'ascending' })
+	if (follower === 'detail') grid.expansion.expand('cedar')
+	binding.refresh()
+	if (follower === 'shown') {
+		return act === 'insert'
+			? { before: nodes.birch, followerKey: 'birch', moved: nodes.birch, movedKey: 'birch' }
+			: { before: nodes.ash, followerKey: 'ash', moved: nodes.birch, movedKey: 'birch' }
+	}
+	if (follower === 'detail') {
+		return {
+			before: requireValue(nodes.cedar.nextElementSibling),
+			followerKey: undefined,
+			moved: nodes.ash,
+			movedKey: 'ash',
+		}
+	}
+	return { before: null, followerKey: undefined, moved: nodes.cedar, movedKey: 'cedar' }
 }

@@ -36,9 +36,13 @@ import {
 	FILTER_FIELD_PRIORS,
 	FILTER_FIELD_TEXTS,
 	FILTER_OPERATORS,
+	ROW_PLACE_ACTS,
+	ROW_PLACE_FOLLOWERS,
+	ROW_PLACE_VIEWS,
 	TABLE_BROWSER_SUBJECTS,
 	TABLE_FILTER_FIELD_SUBJECTS,
 	TABLE_MATRIX_SURFACES,
+	TABLE_ROW_PLACE_SUBJECTS,
 } from './setup.js'
 import {
 	BINDING_TRANSITION_OPTIONS,
@@ -65,6 +69,7 @@ describe('table decision matrix', () => {
 		...nodeCases.map((entry) => entry.subject),
 		...TABLE_BROWSER_SUBJECTS,
 		...TABLE_FILTER_FIELD_SUBJECTS,
+		...TABLE_ROW_PLACE_SUBJECTS,
 	]
 
 	it('passes structural validation and static conflict checks', () => {
@@ -95,6 +100,9 @@ describe('table decision matrix', () => {
 		expect(scanMatrixUnlisted(matrix, 'prior', FILTER_FIELD_PRIORS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'text', FILTER_FIELD_TEXTS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'column', FILTER_FIELD_COLUMNS)).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'act', ROW_PLACE_ACTS)).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'follower', ROW_PLACE_FOLLOWERS)).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'view', ROW_PLACE_VIEWS)).toStrictEqual([])
 	})
 
 	it('executes core StateScenario transitions sequentially against real Grid instances', async () => {
@@ -141,6 +149,7 @@ describe('planted negative controls', () => {
 		...filterCases.map((entry) => entry.subject),
 		...TABLE_BROWSER_SUBJECTS,
 		...TABLE_FILTER_FIELD_SUBJECTS,
+		...TABLE_ROW_PLACE_SUBJECTS,
 	]
 
 	it('catches a dropped transition row as a missing state-event cell', () => {

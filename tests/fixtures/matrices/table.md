@@ -5,7 +5,7 @@ How the Grid core lifecycle, filter admissibility, and TableBinding browser sync
 ## Reading
 
 - Every rule row matches when every non-blank condition cell evaluates to `met`.
-- `surface` partitions the `core` `Grid` lifecycle (`empty`, `one-page`, `first-page`, `later-page`, `filtered-empty`, `destroyed`), `filter` admissibility (`COLUMN_CELLS` by `FilterOperator`), `browser` `TableBinding` synchronization (`bound`, `paged`, `tail`, `empty`, `destroyed`), and `filter-field` scoped filter input handling (`FILTER_FIELD_EVENTS` by `FILTER_FIELD_COMPOSITIONS`, `FILTER_FIELD_PRIORS`, `FILTER_FIELD_TEXTS`, and `FILTER_FIELD_COLUMNS`), so rules from one surface never evaluate `unread` against subjects of another.
+- `surface` partitions the `core` `Grid` lifecycle (`empty`, `one-page`, `first-page`, `later-page`, `filtered-empty`, `destroyed`), `filter` admissibility (`COLUMN_CELLS` by `FilterOperator`), `browser` `TableBinding` synchronization (`bound`, `paged`, `tail`, `empty`, `destroyed`), `filter-field` scoped filter input handling (`FILTER_FIELD_EVENTS` by `FILTER_FIELD_COMPOSITIONS`, `FILTER_FIELD_PRIORS`, `FILTER_FIELD_TEXTS`, and `FILTER_FIELD_COLUMNS`), and `row-place` store placement (`ROW_PLACE_ACTS` by `ROW_PLACE_FOLLOWERS` and `ROW_PLACE_VIEWS`), so rules from one surface never evaluate `unread` against subjects of another.
 - Every matching row fires; overlapping rows that disagree on `to` or `outcome` fail static conflict checks.
 - Every row holds today against the real implementation, so `today` stays blank.
 
@@ -13,7 +13,7 @@ How the Grid core lifecycle, filter admissibility, and TableBinding browser sync
 
 | column      | part      | from                                                                                                |
 | ----------- | --------- | --------------------------------------------------------------------------------------------------- |
-| surface     | condition | TABLE_MATRIX_SURFACES (`core`, `filter`, `browser`, or `filter-field`)                              |
+| surface     | condition | TABLE_MATRIX_SURFACES (`core`, `filter`, `browser`, `filter-field`, or `row-place`)                 |
 | from        | condition | CORE_GRID_STATES or BINDING_LIFECYCLE_STATES before event                                           |
 | event       | condition | CORE_GRID_EVENTS, BINDING_LIFECYCLE_EVENTS, or FILTER_FIELD_EVENTS invoked                          |
 | cell        | condition | COLUMN_CELLS (`text`, `number`, `flag`, or `choice`)                                                |
@@ -24,12 +24,16 @@ How the Grid core lifecycle, filter admissibility, and TableBinding browser sync
 | prior       | condition | FILTER_FIELD_PRIORS (`absent`, `same`, `other`, or `equals`)                                        |
 | text        | condition | FILTER_FIELD_TEXTS (`empty`, `equal`, `changed`, or `spaces`)                                       |
 | column      | condition | FILTER_FIELD_COLUMNS (`declared`, `absent`, or `refused`)                                           |
+| act         | condition | ROW_PLACE_ACTS (`insert` or `move`)                                                                 |
+| follower    | condition | ROW_PLACE_FOLLOWERS (`shown`, `hidden`, `detail`, or `none`)                                        |
+| view        | condition | ROW_PLACE_VIEWS (`whole`, `filtered`, `paged`, or `sorted`)                                         |
 | to          | outcome   | Lifecycle state after the event completes                                                           |
 | outcome     | outcome   | Result classification (`applied`, `ignored`, `rejected`, `refused`, `admitted`)                     |
 | page        | outcome   | Page position after a filter-field event (`first` or `kept`)                                        |
 | filter      | outcome   | Active column filter after a filter-field event (`absent`, `same`, `other`, `changed`, or `equals`) |
 | errors      | outcome   | Emitted error count for a filter-field event (`zero` or `one`)                                      |
 | code        | outcome   | Emitted error code for a filter-field event (`absent` or `STRUCTURE`)                               |
+| place       | outcome   | Store placement after reconciliation (`before` or `end`)                                            |
 
 ## Core grid lifecycle
 
@@ -203,3 +207,18 @@ How the Grid core lifecycle, filter admissibility, and TableBinding browser sync
 | table-151 | filter-field | compositionend | idle \| active | same                              | empty \| equal \| changed \| spaces | absent \| refused             | refused | kept  | same    | one    | STRUCTURE | Emits one STRUCTURE error on compositionend for an absent or refused column while a matching text filter stands.      | holds |       |
 | table-152 | filter-field | compositionend | idle \| active | other                             | empty \| equal \| changed \| spaces | absent \| refused             | refused | kept  | other   | one    | STRUCTURE | Emits one STRUCTURE error on compositionend for an absent or refused column while another text filter stands.         | holds |       |
 | table-153 | filter-field | compositionend | idle \| active | equals                            | empty \| equal \| changed \| spaces | absent \| refused             | refused | kept  | equals  | one    | STRUCTURE | Emits one STRUCTURE error on compositionend for an absent or refused column while an exact filter stands.             | holds |       |
+
+## Row place
+
+| id        | surface   | act    | follower | view                                 | place  | why                                                                                          | state | today |
+| --------- | --------- | ------ | -------- | ------------------------------------ | ------ | -------------------------------------------------------------------------------------------- | ----- | ----- |
+| table-154 | row-place | insert | shown    | whole \| filtered \| paged \| sorted | before | Places an inserted row before the shown stored row that follows it in the body.              | holds |       |
+| table-155 | row-place | move   | shown    | whole \| filtered \| paged \| sorted | before | Moves a moved row before the shown stored row that follows it in the body.                   | holds |       |
+| table-156 | row-place | insert | hidden   | filtered \| paged                    | before | Places an inserted row before the hidden stored row that follows it in the body.             | holds |       |
+| table-157 | row-place | move   | hidden   | filtered \| paged                    | before | Moves a moved row before the hidden stored row that follows it in the body.                  | holds |       |
+| table-158 | row-place | insert | detail   | whole \| sorted                      | end    | Ignores a final detail row as a follower and places an inserted row at the end.              | holds |       |
+| table-159 | row-place | move   | detail   | whole \| sorted                      | end    | Ignores a final detail row as a follower and moves a moved row to the end.                   | holds |       |
+| table-160 | row-place | insert | detail   | filtered \| paged                    | before | Skips a detail row before hidden rows and places an inserted row before the next stored row. | holds |       |
+| table-161 | row-place | move   | detail   | filtered \| paged                    | before | Skips a detail row before hidden rows and moves a moved row before the next stored row.      | holds |       |
+| table-162 | row-place | insert | "none"   | whole \| filtered \| paged \| sorted | end    | Places an inserted row at the end when no stored row follows it in the body.                 | holds |       |
+| table-163 | row-place | move   | "none"   | whole \| filtered \| paged \| sorted | end    | Moves a moved row to the end when no stored row follows it in the body.                      | holds |       |

@@ -273,7 +273,13 @@ describe('root test setup', () => {
 	})
 
 	it('exposes complete core, filter, browser, and filter-field matrix catalogs and drives core scenarios', () => {
-		expect(TABLE_MATRIX_SURFACES).toStrictEqual(['core', 'filter', 'browser', 'filter-field'])
+		expect(TABLE_MATRIX_SURFACES).toStrictEqual([
+			'core',
+			'filter',
+			'browser',
+			'filter-field',
+			'row-place',
+		])
 		expect(CORE_GRID_STATES).toContain('empty')
 		expect(CORE_GRID_EVENTS).toContain('row-add')
 		expect(CORE_GRID_GUARDS).toHaveLength(2)

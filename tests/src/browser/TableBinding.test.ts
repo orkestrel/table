@@ -4,9 +4,11 @@ import { STRING_LIMIT } from '@orkestrel/contract'
 import {
 	createRecorder,
 	filterMatrixDistinct,
+	filterMatrixRows,
 	parseMatrix,
 	requireValue,
 	scanMatrixCases,
+	scanMatrixIdle,
 	waitForCondition,
 	waitForDelay,
 } from '@orkestrel/test'
@@ -15,11 +17,17 @@ import { createTableBinding, readTable, TableBindingError, isTableBindingError }
 import { userEvent } from 'vitest/browser'
 import { describe, expect, it } from 'vitest'
 import tableMatrixMarkdown from '../../fixtures/matrices/table.md?raw'
-import { matchTextLoosely, TABLE_FILTER_FIELD_SUBJECTS } from '../../setup.js'
+import {
+	matchTextLoosely,
+	TABLE_FILTER_FIELD_SUBJECTS,
+	TABLE_ROW_PLACE_SUBJECTS,
+} from '../../setup.js'
 import {
 	CallbackControl,
 	collectTableFilterFieldCases,
+	collectTableRowPlaceCases,
 	createNativeTableFixture,
+	createTableFixtureRow,
 	readTableFixtureKeys,
 	renderTableFixtureDetail,
 	renderTableFixtureRow,
@@ -923,7 +931,7 @@ describe('TableBinding', () => {
 				grid.filter.remove()
 				grid.pagination.resize(undefined)
 				binding.refresh()
-				expect(readTableFixtureKeys(body)).toStrictEqual(['cedar', 'ash', 'birch', 'elm'])
+				expect(readTableFixtureKeys(body)).toStrictEqual(['cedar', 'ash', 'elm', 'birch'])
 				expect(Array.from(body.rows).filter((row) => row.hidden)).toStrictEqual([])
 			} finally {
 				binding.destroy()
@@ -1066,7 +1074,7 @@ describe('TableBinding', () => {
 			expect(birch.hidden).toBe(true)
 			grid.filter.remove()
 			binding.refresh()
-			expect(readTableFixtureKeys(body)).toStrictEqual(['cedar', 'ash', 'birch'])
+			expect(readTableFixtureKeys(body)).toStrictEqual(['birch', 'cedar', 'ash'])
 			expect(birch.hidden).toBe(false)
 			expect(
 				requireValue(birch.querySelector<HTMLInputElement>('input[data-table-select]')).checked,
@@ -2208,6 +2216,285 @@ describe('TableBinding', () => {
 				maximum: 'Z',
 			})
 			expect(grid.pagination.page).toBe(2)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('matches every observed row-place matrix case and fires every row-place rule row', () => {
+		const matrix = parseMatrix('table', tableMatrixMarkdown)
+		const rowPlaceMatrix = filterMatrixRows(matrix, (row) =>
+			row.checks.some((check) => check.field === 'surface' && check.value === 'row-place'),
+		)
+		const cases = collectTableRowPlaceCases(TABLE_ROW_PLACE_SUBJECTS)
+		const distinct = filterMatrixDistinct(cases)
+		expect(distinct.length).toBe(cases.length)
+		expect(scanMatrixIdle(rowPlaceMatrix, TABLE_ROW_PLACE_SUBJECTS, 'ruled')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
+	})
+
+	it('moves an authored row in store order when the page reorders it with insertBefore or moveBefore', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		try {
+			const cedar = requireValue(body.rows[0])
+			const ash = requireValue(body.rows[1])
+			const birch = requireValue(body.rows[2])
+			body.insertBefore(birch, cedar)
+			await waitForCondition(
+				'insertBefore move reaches core',
+				() => grid.rows.rows()[0]?.id === 'birch',
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['birch', 'cedar', 'ash'])
+			body.insertBefore(birch, ash)
+			await waitForCondition(
+				'forward insertBefore move reaches core',
+				() => grid.rows.rows()[1]?.id === 'birch',
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'birch', 'ash'])
+			body.moveBefore(ash, cedar)
+			await waitForCondition(
+				'moveBefore move reaches core',
+				() => grid.rows.rows()[0]?.id === 'ash',
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['ash', 'cedar', 'birch'])
+			body.moveBefore(ash, null)
+			await waitForCondition(
+				'moveBefore end move reaches core',
+				() => grid.rows.rows()[2]?.id === 'ash',
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'birch', 'ash'])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('places inserted and moved rows before the single render that follows reconciliation', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		const timeline = createRecorder<readonly [string]>()
+		const renders = createRecorder()
+		try {
+			grid.emitter.on('write', (key) => timeline.handler(`write:${key}`))
+			binding.emitter.on('render', () => {
+				renders.handler()
+				timeline.handler(
+					`render:${grid.rows
+						.rows()
+						.map((row) => row.id)
+						.join(',')}`,
+				)
+			})
+			const cedar = requireValue(body.rows[0])
+			const ash = requireValue(body.rows[1])
+			const birch = requireValue(body.rows[2])
+			const elm = createTableFixtureRow({ id: 'elm', name: 'Elm', age: 25 })
+			body.insertBefore(elm, ash)
+			body.insertBefore(birch, cedar)
+			await waitForCondition('reconcile renders once', () => renders.count === 1)
+			await waitForDelay(20)
+			expect(renders.count).toBe(1)
+			expect(timeline.calls.at(-1)).toStrictEqual(['render:birch,cedar,elm,ash'])
+			expect(timeline.calls.filter(([entry]) => entry.startsWith('render:'))).toHaveLength(1)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('skips a detail row as a follower when placing inserted or moved rows', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { detail: renderTableFixtureDetail })
+		try {
+			const cedar = requireValue(body.rows[0])
+			const birch = requireValue(body.rows[2])
+			grid.expansion.expand(['cedar', 'birch'])
+			binding.refresh()
+			const cedarDetail = requireValue(cedar.nextElementSibling)
+			const birchDetail = requireValue(birch.nextElementSibling)
+			const elm = createTableFixtureRow({ id: 'elm', name: 'Elm', age: 25 })
+			body.insertBefore(elm, cedarDetail)
+			await waitForCondition(
+				'row inserted before mid detail reaches core',
+				() => grid.rows.row('elm') !== undefined,
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'elm', 'ash', 'birch'])
+			const oak = createTableFixtureRow({ id: 'oak', name: 'Oak', age: 35 })
+			body.insertBefore(oak, birchDetail)
+			await waitForCondition(
+				'row inserted before final detail reaches core',
+				() => grid.rows.row('oak') !== undefined,
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual([
+				'cedar',
+				'elm',
+				'ash',
+				'birch',
+				'oak',
+			])
+			body.insertBefore(cedar, birchDetail)
+			await waitForCondition(
+				'row moved before final detail lands before oak',
+				() => grid.rows.rows()[3]?.id === 'cedar',
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual([
+				'elm',
+				'ash',
+				'birch',
+				'cedar',
+				'oak',
+			])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('ignores rows inserted or moved inside a nested table cell', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		const writes = createRecorder<readonly [string]>()
+		try {
+			const cedar = requireValue(body.rows[0])
+			const nested = document.createElement('table')
+			nested.innerHTML =
+				'<tbody><tr data-table-key="inner-1"><td>One</td></tr><tr data-table-key="inner-2"><td>Two</td></tr></tbody>'
+			cedar.insertCell().append(nested)
+			binding.refresh()
+			grid.emitter.on('write', writes.handler)
+			const nestedBody = requireValue(nested.tBodies[0])
+			const innerOne = requireValue(nestedBody.rows[0])
+			const innerTwo = requireValue(nestedBody.rows[1])
+			const innerThree = document.createElement('tr')
+			innerThree.setAttribute('data-table-key', 'inner-3')
+			innerThree.insertCell().textContent = 'Three'
+			nestedBody.insertBefore(innerThree, innerOne)
+			nestedBody.insertBefore(innerTwo, innerThree)
+			binding.refresh()
+			await waitForDelay(20)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'ash', 'birch'])
+			expect(writes.count).toBe(0)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('updates store order for inserted and moved rows under a sort while keeping the view sorted', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		try {
+			const ash = requireValue(body.rows[1])
+			const birch = requireValue(body.rows[2])
+			grid.sort.set({ column: 'name', direction: 'ascending' })
+			binding.refresh()
+			const elm = createTableFixtureRow({ id: 'elm', name: 'Elm', age: 25 })
+			body.insertBefore(elm, birch)
+			await waitForCondition('sorted insert reaches core', () => grid.rows.row('elm') !== undefined)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'ash', 'elm', 'birch'])
+			expect(grid.view.map((row) => row.id)).toStrictEqual(['ash', 'birch', 'cedar', 'elm'])
+			expect(readTableFixtureKeys(body)).toStrictEqual(['ash', 'birch', 'cedar', 'elm'])
+			body.insertBefore(birch, ash)
+			await waitForCondition('sorted move reaches core', () => grid.rows.rows()[1]?.id === 'birch')
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'birch', 'ash', 'elm'])
+			expect(grid.view.map((row) => row.id)).toStrictEqual(['ash', 'birch', 'cedar', 'elm'])
+			expect(readTableFixtureKeys(body)).toStrictEqual(['ash', 'birch', 'cedar', 'elm'])
+			grid.sort.remove()
+			binding.refresh()
+			expect(readTableFixtureKeys(body)).toStrictEqual(['cedar', 'birch', 'ash', 'elm'])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('writes nothing to row order on a cell edit, a same-place move, a binding write, or a refresh', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		const writes = createRecorder<readonly [string]>()
+		try {
+			const cedar = requireValue(body.rows[0])
+			const ash = requireValue(body.rows[1])
+			const birch = requireValue(body.rows[2])
+			grid.emitter.on('write', writes.handler)
+			body.insertBefore(cedar, ash)
+			body.append(birch)
+			binding.refresh()
+			await waitForDelay(20)
+			expect(writes.count).toBe(0)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'ash', 'birch'])
+			grid.sort.set({ column: 'name', direction: 'ascending' })
+			binding.refresh()
+			expect(writes.count).toBe(0)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'ash', 'birch'])
+			requireValue(cedar.querySelector('[data-table-column="age"]')).textContent = '35'
+			await waitForCondition('cell edit reaches core', () => grid.rows.row('cedar')?.age === 35)
+			expect(writes.calls).toStrictEqual([['cedar']])
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'ash', 'birch'])
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			grid.pagination.resize(1)
+			binding.refresh()
+			binding.refresh()
+			await waitForDelay(20)
+			expect(writes.calls).toStrictEqual([['cedar']])
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual(['cedar', 'ash', 'birch'])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('matches the page order after one turn that inserts, moves, and removes several rows', async () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid)
+		try {
+			const cedar = requireValue(body.rows[0])
+			const ash = requireValue(body.rows[1])
+			const birch = requireValue(body.rows[2])
+			const elm = createTableFixtureRow({ id: 'elm', name: 'Elm', age: 25 })
+			const oak = createTableFixtureRow({ id: 'oak', name: 'Oak', age: 35 })
+			const pine = createTableFixtureRow({ id: 'pine', name: 'Pine', age: 45 })
+			ash.remove()
+			body.insertBefore(birch, cedar)
+			body.insertBefore(elm, birch)
+			body.insertBefore(oak, cedar)
+			body.append(pine)
+			await waitForCondition(
+				'mixed turn settles in core',
+				() => grid.rows.row('pine') !== undefined && grid.rows.row('ash') === undefined,
+			)
+			expect(grid.rows.rows().map((row) => row.id)).toStrictEqual([
+				'elm',
+				'birch',
+				'oak',
+				'cedar',
+				'pine',
+			])
+			expect(readTableFixtureKeys(body)).toStrictEqual(['elm', 'birch', 'oak', 'cedar', 'pine'])
 		} finally {
 			binding.destroy()
 			grid.destroy()

@@ -155,7 +155,11 @@ export class TableBinding implements TableBindingInterface {
 		this.#rendering = true
 		const outcome = attempt(() => {
 			this.#records.push(...this.#observer.takeRecords())
-			if (this.#options.row === undefined && this.#records.length > 0) this.#reconcile()
+			if (this.#options.row === undefined && this.#records.length > 0) {
+				this.#reconcile()
+				if (this.#pending !== undefined) clearTimeout(this.#pending)
+				this.#pending = undefined
+			}
 			if (!this.destroyed) this.#render()
 		})
 		if (!outcome.success && !this.destroyed) this.#emitter.emit('error', outcome.error)
@@ -260,6 +264,15 @@ export class TableBinding implements TableBindingInterface {
 		const details = new Set(this.#details.values())
 		const elements = Array.from(this.#body.rows).filter((node) => !details.has(node))
 		const rows = readTableRows(this.#document.schema, elements)
+		const added = new Set(this.#records.flatMap((record) => Array.from(record.addedNodes)))
+		const placed = new Set(
+			this.#keys(
+				rows.filter((_, index) => {
+					const node = elements[index]
+					return node !== undefined && added.has(node)
+				}),
+			),
+		)
 		this.#records = []
 		const keys = new Set(this.#keys(rows))
 		const additions: GridRow[] = []
@@ -287,6 +300,7 @@ export class TableBinding implements TableBindingInterface {
 				this.#rows.set(key, node)
 			}
 		}
+		this.#placeRows([...keys], placed)
 	}
 
 	#render(): void {
@@ -876,5 +890,25 @@ export class TableBinding implements TableBindingInterface {
 			if (!this.destroyed && !this.#document.destroyed) this.#document.pagination.move(1)
 		})
 		if (!outcome.success && !this.destroyed) this.#emitter.emit('error', outcome.error)
+	}
+
+	// Moves each placed row before the stored row that follows it, from the last to the first, so
+	// each follower stands in its own place before a row moves to it.
+	#placeRows(keys: readonly string[], placed: ReadonlySet<string>): void {
+		if (placed.size === 0) return
+		const stored = [...this.#keys(this.#document.rows.rows())]
+		const known = new Set(stored)
+		const held = keys.filter((key) => known.has(key))
+		for (const [offset, key] of held.toReversed().entries()) {
+			if (!placed.has(key)) continue
+			const follower = held[held.length - offset]
+			const origin = stored.indexOf(key)
+			if (stored[origin + 1] === follower) continue
+			stored.splice(origin, 1)
+			const target = follower === undefined ? stored.length : stored.indexOf(follower)
+			stored.splice(target, 0, key)
+			this.#document.rows.move(key, target)
+			if (this.destroyed) return
+		}
 	}
 }

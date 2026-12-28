@@ -330,7 +330,7 @@ export class KeyStore {
 }
 
 /** Names every rule-table surface partitioned in `table.md`. */
-export type TableMatrixSurface = 'core' | 'filter' | 'browser' | 'filter-field'
+export type TableMatrixSurface = 'core' | 'filter' | 'browser' | 'filter-field' | 'row-place'
 
 /** Names every lifecycle state of `Grid` modeled in the `core` surface. */
 export type CoreGridState =
@@ -394,12 +394,22 @@ export type FilterFieldText = 'empty' | 'equal' | 'changed' | 'spaces'
 /** Names the target column categories of a scoped `data-table-filter` field. */
 export type FilterFieldColumn = 'declared' | 'absent' | 'refused'
 
+/** Names the page DOM actions modeled in the `row-place` surface of `table.md`. */
+export type RowPlaceAct = 'insert' | 'move'
+
+/** Names the DOM follower categories modeled in the `row-place` surface of `table.md`. */
+export type RowPlaceFollower = 'shown' | 'hidden' | 'detail' | 'none'
+
+/** Names the active view modes modeled in the `row-place` surface of `table.md`. */
+export type RowPlaceView = 'whole' | 'filtered' | 'paged' | 'sorted'
+
 /** Lists every `surface` value declared in `table.md`. */
 export const TABLE_MATRIX_SURFACES: readonly TableMatrixSurface[] = Object.freeze([
 	'core',
 	'filter',
 	'browser',
 	'filter-field',
+	'row-place',
 ])
 
 /** Lists every `Grid` lifecycle state modeled in `table.md`. */
@@ -518,6 +528,41 @@ export const TABLE_FILTER_FIELD_SUBJECTS: readonly MatrixSubject[] = Object.free
 						Object.freeze({ surface: 'filter-field', event, composition, prior, text, column }),
 					),
 				),
+			),
+		),
+	),
+)
+
+/** Lists every DOM action modeled in the `row-place` surface of `table.md`. */
+export const ROW_PLACE_ACTS: readonly RowPlaceAct[] = Object.freeze(['insert', 'move'])
+
+/** Lists every DOM follower category modeled in the `row-place` surface of `table.md`. */
+export const ROW_PLACE_FOLLOWERS: readonly RowPlaceFollower[] = Object.freeze([
+	'shown',
+	'hidden',
+	'detail',
+	'none',
+])
+
+/** Lists every view mode modeled in the `row-place` surface of `table.md`. */
+export const ROW_PLACE_VIEWS: readonly RowPlaceView[] = Object.freeze([
+	'whole',
+	'filtered',
+	'paged',
+	'sorted',
+])
+
+/**
+ * Lists every realizable `(act, follower, view)` subject driven against an authored
+ * `TableBinding` in the browser and verified against `scanMatrixIdle`.
+ */
+export const TABLE_ROW_PLACE_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
+	ROW_PLACE_ACTS.flatMap((act) =>
+		ROW_PLACE_FOLLOWERS.flatMap((follower) =>
+			ROW_PLACE_VIEWS.flatMap((view) =>
+				follower === 'hidden' && (view === 'whole' || view === 'sorted')
+					? []
+					: [Object.freeze({ surface: 'row-place', act, follower, view })],
 			),
 		),
 	),

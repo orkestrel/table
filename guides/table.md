@@ -119,7 +119,12 @@ element.remove()
 ```
 
 The binding validates the entire authored read before changing core rows. External inserts,
-removals, and cell edits reach the document; an invalid read emits error and writes nothing.
+moves, removals, and cell edits reach the document; an invalid read emits error and writes
+nothing. An authored row that the page inserts or moves takes, in store order, the place before
+the next stored row that follows it in the body, shown or hidden, or
+the end where no stored row follows it. Detail rows are not followers, and rows of a nested table
+belong to that nested table alone. Under a sort, the store order updates the same way while the
+view stays sorted. A cell edit alone, a binding render, or a refresh moves no row.
 In authored mode, each row of the store stays a child of the body so a page that owns its rows,
 such as a keyed list of a framework, can insert before or remove a row that the view hides. The
 binding places visible rows and their details first, then off-view rows in store order with the
