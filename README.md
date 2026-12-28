@@ -69,8 +69,9 @@ grid.selection.keys.has('1') // true — a key, so it survives the next sort
 ## Guide
 
 The `@orkestrel/table/browser` entry binds native rows, sort buttons, page selection, visible-row
-expansion, and pager controls to the core document. Use `data-table-limit`,
-`data-table-move="previous|next"`, and `output[data-table-range]` inside a dedicated binding scope.
+expansion, pager controls, and filter fields to the core document. Use `data-table-limit`,
+`data-table-move="previous|next"`, `output[data-table-range]`, and `data-table-filter="COLUMN"` on a
+text field, where `COLUMN` is a column name, inside a dedicated binding scope.
 Use `data-table-expand="page"` for a fixed-label page expansion button. The `describe.range` and
 `describe.sort` options customize range and sort-priority wording; see the
 [native binding guide](./guides/table.md#native-binding) for markup and lifecycle behavior.
