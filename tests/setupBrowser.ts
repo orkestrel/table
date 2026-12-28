@@ -1,7 +1,15 @@
 import type { MatrixCase, MatrixSubject, StateScenario } from '@orkestrel/test'
-import type { GridInterface, GridRow } from '@src/core'
+import type { GridFilter, GridInterface, GridRow } from '@src/core'
 import type { TableBindingInterface } from '@src/browser'
-import type { BindingLifecycleEvent, BindingLifecycleState, BindingOwnership } from './setup.js'
+import type {
+	BindingLifecycleEvent,
+	BindingLifecycleState,
+	BindingOwnership,
+	FilterFieldColumn,
+	FilterFieldComposition,
+	FilterFieldEvent,
+	FilterFieldText,
+} from './setup.js'
 import { createRecorder, requireValue, waitForCondition } from '@orkestrel/test'
 import { render } from '@orkestrel/test/browser'
 import { userEvent } from 'vitest/browser'
@@ -439,6 +447,65 @@ export async function collectTableBrowserCases(
 	return cases
 }
 
+/** Drives one `filter-field` subject against a real `TableBinding` and returns its `MatrixCase`. */
+export function driveTableFilterFieldCase(subject: MatrixSubject): MatrixCase {
+	const event = readFilterFieldEvent(String(subject.event))
+	const composition = readFilterFieldComposition(String(subject.composition))
+	const text = readFilterFieldText(String(subject.text))
+	const column = readFilterFieldColumn(String(subject.column))
+	const { root, element } = createNativeTableFixture(true)
+	const field = document.createElement('input')
+	field.type = 'text'
+	field.setAttribute(
+		'data-table-filter',
+		column === 'declared' ? 'name' : column === 'absent' ? 'missing' : 'age',
+	)
+	root.prepend(field)
+	const projection = readTable(element)
+	const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+	if (text === 'empty' || text === 'equal') {
+		grid.filter.set({ column: 'name', operator: 'contains', text: 'r' })
+	}
+	grid.pagination.move(2)
+	const errors = createRecorder<readonly [unknown]>()
+	const filters = createRecorder<readonly [readonly GridFilter[]]>()
+	grid.emitter.on('filter', filters.handler)
+	const binding = createTableBinding(element, grid, {
+		scope: root,
+		on: { error: errors.handler },
+	})
+	try {
+		if (composition === 'active') {
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+		}
+		field.value = text === 'empty' ? '' : text === 'equal' ? 'r ' : text === 'changed' ? 'r' : '   '
+		if (event === 'input') {
+			field.dispatchEvent(
+				new InputEvent('input', { bubbles: true, isComposing: composition === 'active' }),
+			)
+		} else {
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+		}
+		const outcome = errors.count > 0 ? 'refused' : filters.count > 0 ? 'applied' : 'ignored'
+		return {
+			label: `filter-field/${event}/${composition}/${text}/${column}`,
+			subject,
+			observed: { outcome },
+		}
+	} finally {
+		binding.destroy()
+		grid.destroy()
+		root.remove()
+	}
+}
+
+/** Collects observed `MatrixCase` entries for every `filter-field` subject in the browser. */
+export function collectTableFilterFieldCases(
+	subjects: readonly MatrixSubject[],
+): readonly MatrixCase[] {
+	return subjects.map((subject) => driveTableFilterFieldCase(subject))
+}
+
 /** Builds typed `StateScenario` transitions covering `TableBinding` synchronization paths. */
 export function buildTableBrowserScenarios(): ReadonlyArray<
 	StateScenario<BindingLifecycleState, BindingLifecycleEvent, TableBrowserHarness>
@@ -613,5 +680,48 @@ function readBindingEvent(name: string): BindingLifecycleEvent {
 			return name
 		default:
 			throw new Error(`Unknown binding event: ${name}`)
+	}
+}
+
+function readFilterFieldEvent(name: string): FilterFieldEvent {
+	switch (name) {
+		case 'input':
+		case 'compositionend':
+			return name
+		default:
+			throw new Error(`Unknown filter-field event: ${name}`)
+	}
+}
+
+function readFilterFieldComposition(name: string): FilterFieldComposition {
+	switch (name) {
+		case 'idle':
+		case 'active':
+			return name
+		default:
+			throw new Error(`Unknown filter-field composition: ${name}`)
+	}
+}
+
+function readFilterFieldText(name: string): FilterFieldText {
+	switch (name) {
+		case 'empty':
+		case 'equal':
+		case 'changed':
+		case 'spaces':
+			return name
+		default:
+			throw new Error(`Unknown filter-field text: ${name}`)
+	}
+}
+
+function readFilterFieldColumn(name: string): FilterFieldColumn {
+	switch (name) {
+		case 'declared':
+		case 'absent':
+		case 'refused':
+			return name
+		default:
+			throw new Error(`Unknown filter-field column: ${name}`)
 	}
 }

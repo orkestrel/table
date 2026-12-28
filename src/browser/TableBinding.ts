@@ -9,7 +9,7 @@ import type {
 } from './types.js'
 import { attempt, parseNumber } from '@orkestrel/contract'
 import { Emitter } from '@orkestrel/emitter'
-import { extractGridKey, matchesGridRow } from '@src/core'
+import { admitsFilter, extractColumn, extractGridKey, matchesGridRow } from '@src/core'
 import { TableBindingError } from './errors.js'
 import { readTableRows, readTableSchema } from './helpers.js'
 
@@ -36,9 +36,10 @@ export class TableBinding implements TableBindingInterface {
 		{ readonly checked: boolean; readonly indeterminate: boolean; value: boolean; mixed: boolean }
 	>()
 	readonly #controlValues = new Map<
-		HTMLSelectElement | HTMLOutputElement,
+		HTMLSelectElement | HTMLOutputElement | HTMLInputElement,
 		{ readonly original: string; value: string }
 	>()
+	readonly #compositions = new Set<HTMLInputElement>()
 	readonly #schedule = this.#enqueue.bind(this)
 	readonly #subscriptions: Array<() => void> = []
 	#pending: ReturnType<typeof setTimeout> | undefined
@@ -114,6 +115,15 @@ export class TableBinding implements TableBindingInterface {
 			signal: this.#lifetime.signal,
 		})
 		this.#scope.addEventListener('change', (event) => this.#change(event), {
+			signal: this.#lifetime.signal,
+		})
+		this.#scope.addEventListener('input', (event) => this.#input(event), {
+			signal: this.#lifetime.signal,
+		})
+		this.#scope.addEventListener('compositionstart', (event) => this.#compositionStart(event), {
+			signal: this.#lifetime.signal,
+		})
+		this.#scope.addEventListener('compositionend', (event) => this.#compositionEnd(event), {
 			signal: this.#lifetime.signal,
 		})
 		this.#observe()
@@ -192,6 +202,7 @@ export class TableBinding implements TableBindingInterface {
 		this.#attributes.clear()
 		this.#checks.clear()
 		this.#controlValues.clear()
+		this.#compositions.clear()
 		this.#records = []
 		this.#emitter.destroy()
 	}
@@ -354,6 +365,7 @@ export class TableBinding implements TableBindingInterface {
 		if (this.destroyed) return
 		this.#pager()
 		if (this.destroyed) return
+		this.#filters()
 		if (!outside) this.#restoreFocus(focused)
 		this.#observe()
 		if (this.#records.length > 0) this.#enqueue()
@@ -570,7 +582,7 @@ export class TableBinding implements TableBindingInterface {
 		if (!this.destroyed) this.#attribute(control, 'disabled', disabled ? '' : null)
 	}
 
-	#value(control: HTMLSelectElement | HTMLOutputElement, value: string): void {
+	#value(control: HTMLSelectElement | HTMLOutputElement | HTMLInputElement, value: string): void {
 		const state = this.#controlValues.get(control)
 		if (state === undefined) this.#controlValues.set(control, { original: control.value, value })
 		else state.value = value
@@ -766,5 +778,80 @@ export class TableBinding implements TableBindingInterface {
 			const key = extractGridKey(this.#document.schema, row)
 			return key === undefined ? [] : [key]
 		})
+	}
+
+	#filterInputs(): readonly HTMLInputElement[] {
+		return this.#scoped('input[data-table-filter]').filter(
+			(control): control is HTMLInputElement =>
+				control instanceof HTMLInputElement &&
+				(control.type === 'text' || control.type === 'search'),
+		)
+	}
+
+	#filterText(column: string): string {
+		const filter = this.#document.filter.filter(column)
+		return filter?.operator === 'contains' ? filter.text : ''
+	}
+
+	#filters(): void {
+		for (const input of this.#filterInputs()) {
+			if (this.#compositions.has(input)) continue
+			const column = input.getAttribute('data-table-filter')
+			if (column === null) continue
+			const text = this.#filterText(column)
+			if (input.value.trim() !== text || input.value === text) this.#value(input, text)
+		}
+	}
+
+	#filterField(target: EventTarget | null): HTMLInputElement | undefined {
+		if (
+			!(target instanceof HTMLInputElement) ||
+			(target.type !== 'text' && target.type !== 'search') ||
+			!target.hasAttribute('data-table-filter') ||
+			target.disabled ||
+			target.readOnly ||
+			this.destroyed ||
+			!this.#filterInputs().includes(target)
+		)
+			return undefined
+		return target
+	}
+
+	#compositionStart(event: CompositionEvent): void {
+		const input = this.#filterField(event.target)
+		if (input !== undefined) this.#compositions.add(input)
+	}
+
+	#compositionEnd(event: CompositionEvent): void {
+		if (event.target instanceof HTMLInputElement) this.#compositions.delete(event.target)
+		const input = this.#filterField(event.target)
+		if (input !== undefined) this.#applyFilter(input)
+	}
+
+	#input(event: Event): void {
+		if (event instanceof InputEvent && event.isComposing) return
+		const input = this.#filterField(event.target)
+		if (input !== undefined) this.#applyFilter(input)
+	}
+
+	#applyFilter(input: HTMLInputElement): void {
+		const outcome = attempt(() => {
+			const column = input.getAttribute('data-table-filter')
+			const text = input.value.trim()
+			const declared = column === null ? undefined : extractColumn(this.#document.schema, column)
+			if (
+				declared === undefined ||
+				!admitsFilter(declared, { column: declared.key, operator: 'contains', text })
+			)
+				throw new TableBindingError(
+					'STRUCTURE',
+					'The filter field names no column that admits contains',
+				)
+			if (text === this.#filterText(declared.key)) return
+			if (text === '') this.#document.filter.remove(declared.key)
+			else this.#document.filter.set({ column: declared.key, operator: 'contains', text })
+			if (!this.destroyed && !this.#document.destroyed) this.#document.pagination.move(1)
+		})
+		if (!outcome.success && !this.destroyed) this.#emitter.emit('error', outcome.error)
 	}
 }

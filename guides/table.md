@@ -148,7 +148,8 @@ a cancelable CustomEvent whose detail is the proposed order array; preventDefaul
 the document changes. A row expand button or the page expand button emits expand first, with a
 cancelable CustomEvent whose detail lists each key and its proposed expanded state; preventDefault
 leaves every key and row unchanged, so a host can run its own close transition and then clear the
-key through the document's expansion. The core managers remain the only owners of filters and paging.
+key through the document's expansion. The core managers own filters and paging, and the
+scoped controls of the binding write through them.
 
 An external pager belongs inside the binding's dedicated scope. Use a select with
 `data-table-limit`, buttons with `data-table-move="previous"` and `data-table-move="next"`, and an
@@ -157,6 +158,22 @@ value removes paging. Invalid values emit a binding error without changing pagin
 limit changes update the select; include an option for each limit your page uses. Native disabled
 states follow the bounds. A focused button that becomes disabled hands focus to the enabled
 opposite button, or to the named table when neither direction is available.
+
+A text or search `input` inside the binding's scope with `data-table-filter="COLUMN"` binds that
+column's `contains` filter, where `COLUMN` is the column key. Outside an active composition and at
+`compositionend`, the binding trims the field's value, sets `{ column, operator: 'contains', text }`
+when the trimmed text is not empty or removes that column's filter when it is empty, and moves to
+page 1. When the trimmed text matches the column's active `contains` filter, the binding writes
+nothing and leaves the page where it stands. At render, each matching field reflects its column's
+`contains` filter text, or no text where the column has no filter or has a `between` or an `equals`
+filter. It keeps its own text while it is composed and while its trimmed text matches the filter. A field
+naming an undeclared column or a column whose cell refuses `contains` emits `error` with
+`STRUCTURE` on each input event without changing filters. Matching stays case-sensitive unless the
+document supplies a `CellMatcher`. Disabled and read-only fields ignore input events while still
+reflecting programmatic filters, and every other element carrying `data-table-filter` or nested
+inside another table is left alone. Two fields naming one column stay synchronized. Destroy
+restores each field's authored value where the binding's last write still stands and stops
+listening.
 
 The range output is cleared before filling on a later task. It fills initially and when the
 displayed range, filtered count, page, page count, or limit changes. Sorting, selection, expansion,

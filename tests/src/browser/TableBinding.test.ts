@@ -1,5 +1,13 @@
-import { createRecorder, requireValue, waitForCondition, waitForDelay } from '@orkestrel/test'
-import { createGrid } from '@src/core'
+import {
+	createRecorder,
+	filterMatrixDistinct,
+	parseMatrix,
+	requireValue,
+	scanMatrixCases,
+	waitForCondition,
+	waitForDelay,
+} from '@orkestrel/test'
+import { createGrid, type GridFilter } from '@src/core'
 import {
 	createTableBinding,
 	readTable,
@@ -9,8 +17,11 @@ import {
 } from '@src/browser'
 import { userEvent } from 'vitest/browser'
 import { describe, expect, it } from 'vitest'
+import tableMatrixMarkdown from '../../fixtures/matrices/table.md?raw'
+import { matchTextLoosely, TABLE_FILTER_FIELD_SUBJECTS } from '../../setup.js'
 import {
 	CallbackControl,
+	collectTableFilterFieldCases,
 	createNativeTableFixture,
 	readTableFixtureKeys,
 	renderTableFixtureDetail,
@@ -1220,6 +1231,707 @@ describe('TableBinding', () => {
 			expect(observer.takeRecords()).toHaveLength(0)
 		} finally {
 			observer.disconnect()
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('ignores filter input during an active composition until compositionend commits', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const declared = document.createElement('input')
+		declared.type = 'text'
+		declared.setAttribute('data-table-filter', 'name')
+		const absent = document.createElement('input')
+		absent.type = 'text'
+		absent.setAttribute('data-table-filter', 'missing')
+		const refused = document.createElement('input')
+		refused.type = 'text'
+		refused.setAttribute('data-table-filter', 'age')
+		root.prepend(declared, absent, refused)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		grid.pagination.move(2)
+		const errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(element, grid, {
+			scope: root,
+			on: { error: errors.handler },
+		})
+		try {
+			declared.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			declared.value = 'r'
+			declared.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+			absent.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			absent.value = 'x'
+			absent.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+			refused.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			refused.value = '30'
+			refused.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+			expect(grid.filter.filters()).toStrictEqual([])
+			expect(errors.count).toBe(0)
+			expect(grid.pagination.page).toBe(2)
+			declared.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'r',
+			})
+			expect(grid.pagination.page).toBe(1)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('applies trimmed contains filter text on input and moves to page one', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		grid.pagination.move(2)
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			await userEvent.type(field, '  r  ')
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'r',
+			})
+			expect(grid.pagination.page).toBe(1)
+			expect(grid.count).toBe(2)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('removes the column filter on empty input and moves to page one', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		grid.filter.set({ column: 'name', operator: 'contains', text: 'r' })
+		grid.pagination.move(2)
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			expect(field.value).toBe('r')
+			await userEvent.clear(field)
+			expect(grid.filter.filter('name')).toBeUndefined()
+			expect(grid.pagination.page).toBe(1)
+			expect(grid.count).toBe(3)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('skips writing and keeps the page when input trimmed text equals the active filter', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			await userEvent.type(field, 'r')
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'r',
+			})
+			grid.pagination.move(2)
+			binding.refresh()
+			const filters = createRecorder<readonly [readonly GridFilter[]]>()
+			const pages = createRecorder<readonly [number]>()
+			grid.emitter.on('filter', filters.handler)
+			grid.emitter.on('paginate', pages.handler)
+			await userEvent.type(field, ' ')
+			expect(filters.count).toBe(0)
+			expect(pages.count).toBe(0)
+			expect(grid.pagination.page).toBe(2)
+			binding.refresh()
+			expect(field.value).toBe('r ')
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('ignores spaces alone on input when no filter is active and removes an active filter on spaces alone', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		grid.pagination.move(2)
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			await userEvent.type(field, '   ')
+			expect(grid.filter.filters()).toStrictEqual([])
+			expect(grid.pagination.page).toBe(2)
+			await userEvent.clear(field)
+			await userEvent.type(field, 'r')
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'r',
+			})
+			grid.pagination.move(2)
+			binding.refresh()
+			field.value = '   '
+			field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			expect(grid.filter.filter('name')).toBeUndefined()
+			expect(grid.pagination.page).toBe(1)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('emits one STRUCTURE error per input event for an absent filter column', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'missing')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(element, grid, {
+			scope: root,
+			on: { error: errors.handler },
+		})
+		try {
+			field.value = 'Ash'
+			field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			field.value = ''
+			field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			expect(
+				errors.calls.map(([error]) => (isTableBindingError(error) ? error.code : undefined)),
+			).toStrictEqual(['STRUCTURE', 'STRUCTURE'])
+			expect(grid.filter.filters()).toStrictEqual([])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('emits one STRUCTURE error per input event for a filter column that refuses contains', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'age')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(element, grid, {
+			scope: root,
+			on: { error: errors.handler },
+		})
+		try {
+			field.value = '30'
+			field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			field.value = ''
+			field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			expect(
+				errors.calls.map(([error]) => (isTableBindingError(error) ? error.code : undefined)),
+			).toStrictEqual(['STRUCTURE', 'STRUCTURE'])
+			expect(grid.filter.filters()).toStrictEqual([])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('applies trimmed contains filter text on compositionend and moves to page one', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		grid.pagination.move(2)
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			field.value = ' r '
+			field.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'r',
+			})
+			expect(grid.pagination.page).toBe(1)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('removes the column filter on empty compositionend and moves to page one', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		grid.filter.set({ column: 'name', operator: 'contains', text: 'r' })
+		grid.pagination.move(2)
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			field.value = ''
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filter('name')).toBeUndefined()
+			expect(grid.pagination.page).toBe(1)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('skips writing and keeps the page when compositionend trimmed text equals the active filter', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			field.value = 'r'
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'r',
+			})
+			grid.pagination.move(2)
+			binding.refresh()
+			const filters = createRecorder<readonly [readonly GridFilter[]]>()
+			const pages = createRecorder<readonly [number]>()
+			grid.emitter.on('filter', filters.handler)
+			grid.emitter.on('paginate', pages.handler)
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			field.value = 'r '
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(filters.count).toBe(0)
+			expect(pages.count).toBe(0)
+			expect(grid.pagination.page).toBe(2)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('ignores spaces alone on compositionend when no filter is active', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
+		grid.pagination.move(2)
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			field.value = '   '
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filters()).toStrictEqual([])
+			expect(grid.pagination.page).toBe(2)
+			field.value = 'r'
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'r',
+			})
+			expect(grid.pagination.page).toBe(1)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('emits STRUCTURE error on compositionend for an absent filter column', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'missing')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(element, grid, {
+			scope: root,
+			on: { error: errors.handler },
+		})
+		try {
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			field.value = 'Ash'
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(
+				errors.calls.map(([error]) => (isTableBindingError(error) ? error.code : undefined)),
+			).toStrictEqual(['STRUCTURE'])
+			expect(grid.filter.filters()).toStrictEqual([])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('emits STRUCTURE error on compositionend for a filter column that refuses contains', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'age')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(element, grid, {
+			scope: root,
+			on: { error: errors.handler },
+		})
+		try {
+			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			field.value = '30'
+			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(
+				errors.calls.map(([error]) => (isTableBindingError(error) ? error.code : undefined)),
+			).toStrictEqual(['STRUCTURE'])
+			expect(grid.filter.filters()).toStrictEqual([])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('matches every observed filter-field matrix case against the table matrix', () => {
+		const matrix = parseMatrix('table', tableMatrixMarkdown)
+		const cases = collectTableFilterFieldCases(TABLE_FILTER_FIELD_SUBJECTS)
+		const distinct = filterMatrixDistinct(cases)
+		expect(distinct.length).toBe(cases.length)
+		expect(scanMatrixCases(matrix, distinct, 'ruled')).toStrictEqual([])
+		expect(scanMatrixCases(matrix, distinct, 'today')).toStrictEqual([])
+	})
+
+	it('keeps the caret in place when typing in the middle of a focused filter field', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			await userEvent.click(field)
+			await userEvent.type(field, 'Cr')
+			await waitForCondition(
+				'initial filter rendered',
+				() => grid.filter.filter('name')?.operator === 'contains',
+			)
+			binding.refresh()
+			field.setSelectionRange(1, 1)
+			await userEvent.keyboard('eda')
+			await waitForCondition('middle edit applied', () => {
+				const active = grid.filter.filter('name')
+				return active?.operator === 'contains' && active.text === 'Cedar'
+			})
+			binding.refresh()
+			expect(field.value).toBe('Cedar')
+			expect(document.activeElement).toBe(field)
+			expect(field.selectionStart).toBe(4)
+			expect(field.selectionEnd).toBe(4)
+			await userEvent.clear(field)
+			await userEvent.type(field, ' C r ')
+			binding.refresh()
+			field.setSelectionRange(2, 2)
+			await userEvent.keyboard('e')
+			await waitForCondition('padded middle edit applied', () => {
+				const active = grid.filter.filter('name')
+				return active?.operator === 'contains' && active.text === 'Ce r'
+			})
+			binding.refresh()
+			expect(field.value).toBe(' Ce r ')
+			expect(field.selectionStart).toBe(3)
+			expect(field.selectionEnd).toBe(3)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('leaves other column filters intact when one filter field clears', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const nameField = document.createElement('input')
+		nameField.type = 'text'
+		nameField.setAttribute('data-table-filter', 'name')
+		const idField = document.createElement('input')
+		idField.type = 'search'
+		idField.setAttribute('data-table-filter', 'id')
+		root.prepend(nameField, idField)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			await userEvent.type(nameField, 'r')
+			await userEvent.type(idField, 'b')
+			expect(grid.filter.filters()).toStrictEqual([
+				{ column: 'name', operator: 'contains', text: 'r' },
+				{ column: 'id', operator: 'contains', text: 'b' },
+			])
+			await userEvent.clear(nameField)
+			expect(grid.filter.filter('name')).toBeUndefined()
+			expect(grid.filter.filter('id')).toStrictEqual({
+				column: 'id',
+				operator: 'contains',
+				text: 'b',
+			})
+			expect(grid.view.map((row) => row.id)).toStrictEqual(['birch'])
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('ignores input events from disabled and read-only filter fields while still reflecting programmatic filters', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const disabledField = document.createElement('input')
+		disabledField.type = 'text'
+		disabledField.disabled = true
+		disabledField.setAttribute('data-table-filter', 'name')
+		const readOnlyField = document.createElement('input')
+		readOnlyField.type = 'search'
+		readOnlyField.readOnly = true
+		readOnlyField.setAttribute('data-table-filter', 'name')
+		root.prepend(disabledField, readOnlyField)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(element, grid, {
+			scope: root,
+			on: { error: errors.handler },
+		})
+		try {
+			disabledField.value = 'Ash'
+			disabledField.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			disabledField.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			readOnlyField.value = 'Cedar'
+			readOnlyField.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			readOnlyField.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filters()).toStrictEqual([])
+			expect(errors.count).toBe(0)
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Birch' })
+			binding.refresh()
+			expect(disabledField.value).toBe('Birch')
+			expect(readOnlyField.value).toBe('Birch')
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('binds only scoped text and search inputs and leaves every other filter element alone', () => {
+		const { root, element, body } = createNativeTableFixture(true)
+		const searchField = document.createElement('input')
+		searchField.type = 'search'
+		searchField.setAttribute('data-table-filter', 'name')
+		const defaultField = document.createElement('input')
+		defaultField.setAttribute('data-table-filter', 'name')
+		const numberField = document.createElement('input')
+		numberField.type = 'number'
+		numberField.value = '5'
+		numberField.setAttribute('data-table-filter', 'name')
+		const checkbox = document.createElement('input')
+		checkbox.type = 'checkbox'
+		checkbox.setAttribute('data-table-filter', 'name')
+		const area = document.createElement('textarea')
+		area.value = 'authored'
+		area.setAttribute('data-table-filter', 'name')
+		const select = document.createElement('select')
+		select.innerHTML = '<option value="kept">Kept</option>'
+		select.setAttribute('data-table-filter', 'name')
+		const nested = document.createElement('table')
+		nested.innerHTML =
+			'<caption><input type="text" data-table-filter="name" value="nested"></caption>'
+		requireValue(body.rows[0]).insertCell().append(nested)
+		root.prepend(searchField, defaultField, numberField, checkbox, area, select)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const errors = createRecorder<readonly [unknown]>()
+		const binding = createTableBinding(element, grid, {
+			scope: root,
+			on: { error: errors.handler },
+		})
+		try {
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			binding.refresh()
+			expect(searchField.value).toBe('Ash')
+			expect(defaultField.value).toBe('Ash')
+			expect(numberField.value).toBe('5')
+			expect(area.value).toBe('authored')
+			expect(select.value).toBe('kept')
+			const nestedField = requireValue(nested.querySelector<HTMLInputElement>('input'))
+			expect(nestedField.value).toBe('nested')
+			numberField.value = '9'
+			numberField.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			checkbox.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			area.value = 'other'
+			area.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			select.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			nestedField.value = 'Cedar'
+			nestedField.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'Ash',
+			})
+			expect(errors.count).toBe(0)
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('synchronizes two fields for one column, clears non-contains filters, and spares active compositions on render', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const first = document.createElement('input')
+		first.type = 'text'
+		first.setAttribute('data-table-filter', 'name')
+		const second = document.createElement('input')
+		second.type = 'search'
+		second.setAttribute('data-table-filter', 'name')
+		root.prepend(first, second)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			await userEvent.type(first, 'Ash')
+			await waitForCondition('second field synced', () => second.value === 'Ash')
+			grid.filter.set({ column: 'name', operator: 'equals', value: 'Ash' })
+			binding.refresh()
+			expect(first.value).toBe('')
+			expect(second.value).toBe('')
+			grid.filter.set({ column: 'name', operator: 'between', minimum: 'A', maximum: 'C' })
+			binding.refresh()
+			expect(first.value).toBe('')
+			expect(second.value).toBe('')
+			first.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
+			first.value = 'ce'
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Birch' })
+			binding.refresh()
+			expect(first.value).toBe('ce')
+			expect(second.value).toBe('Birch')
+		} finally {
+			binding.destroy()
+			grid.destroy()
+			root.remove()
+		}
+	})
+
+	it('preserves case-sensitive contains by default and honors a host CellMatcher when supplied', async () => {
+		const { root, element } = createNativeTableFixture(true)
+		const field = document.createElement('input')
+		field.type = 'text'
+		field.setAttribute('data-table-filter', 'name')
+		root.prepend(field)
+		const projection = readTable(element)
+		const strict = createGrid(projection.schema, { rows: projection.rows })
+		const strictBinding = createTableBinding(element, strict, { scope: root })
+		try {
+			await userEvent.type(field, 'ash')
+			expect(strict.count).toBe(0)
+		} finally {
+			strictBinding.destroy()
+			strict.destroy()
+		}
+		const loose = createGrid(projection.schema, {
+			rows: projection.rows,
+			matchers: { name: matchTextLoosely },
+		})
+		const looseBinding = createTableBinding(element, loose, { scope: root })
+		try {
+			await userEvent.clear(field)
+			await userEvent.type(field, 'ash')
+			expect(loose.count).toBe(1)
+			expect(loose.view.map((row) => row.id)).toStrictEqual(['ash'])
+		} finally {
+			looseBinding.destroy()
+			loose.destroy()
+			root.remove()
+		}
+	})
+
+	it('restores filter field values on destroy only where the binding last write still stands and stops listening', () => {
+		const { root, element } = createNativeTableFixture(true)
+		const restored = document.createElement('input')
+		restored.type = 'text'
+		restored.value = 'Authored'
+		restored.setAttribute('data-table-filter', 'name')
+		const kept = document.createElement('input')
+		kept.type = 'search'
+		kept.value = 'Initial'
+		kept.setAttribute('data-table-filter', 'name')
+		root.prepend(restored, kept)
+		const projection = readTable(element)
+		const grid = createGrid(projection.schema, { rows: projection.rows })
+		const binding = createTableBinding(element, grid, { scope: root })
+		try {
+			expect(restored.value).toBe('')
+			expect(kept.value).toBe('')
+			grid.filter.set({ column: 'name', operator: 'contains', text: 'Ash' })
+			binding.refresh()
+			expect(restored.value).toBe('Ash')
+			expect(kept.value).toBe('Ash')
+			kept.value = 'Caller edit'
+			binding.destroy()
+			expect(restored.value).toBe('Authored')
+			expect(kept.value).toBe('Caller edit')
+			restored.value = 'Cedar'
+			restored.dispatchEvent(new InputEvent('input', { bubbles: true }))
+			restored.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
+			expect(grid.filter.filter('name')).toStrictEqual({
+				column: 'name',
+				operator: 'contains',
+				text: 'Ash',
+			})
+		} finally {
 			binding.destroy()
 			grid.destroy()
 			root.remove()

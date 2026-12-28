@@ -5,23 +5,26 @@ How the Grid core lifecycle, filter admissibility, and TableBinding browser sync
 ## Reading
 
 - Every rule row matches when every non-blank condition cell evaluates to `met`.
-- `surface` partitions the `core` `Grid` lifecycle (`empty`, `one-page`, `first-page`, `later-page`, `filtered-empty`, `destroyed`), `filter` admissibility (`COLUMN_CELLS` by `FilterOperator`), and `browser` `TableBinding` synchronization (`bound`, `paged`, `tail`, `empty`, `destroyed`), so rules from one surface never evaluate `unread` against subjects of another.
+- `surface` partitions the `core` `Grid` lifecycle (`empty`, `one-page`, `first-page`, `later-page`, `filtered-empty`, `destroyed`), `filter` admissibility (`COLUMN_CELLS` by `FilterOperator`), `browser` `TableBinding` synchronization (`bound`, `paged`, `tail`, `empty`, `destroyed`), and `filter-field` scoped filter input handling (`FILTER_FIELD_EVENTS` by `FILTER_FIELD_COMPOSITIONS`, `FILTER_FIELD_TEXTS`, and `FILTER_FIELD_COLUMNS`), so rules from one surface never evaluate `unread` against subjects of another.
 - Every matching row fires; overlapping rows that disagree on `to` or `outcome` fail static conflict checks.
 - Every row holds today against the real implementation, so `today` stays blank.
 
 ## Axes
 
-| column    | part      | from                                                                            |
-| --------- | --------- | ------------------------------------------------------------------------------- |
-| surface   | condition | TABLE_MATRIX_SURFACES (`core`, `filter`, or `browser`)                          |
-| from      | condition | CORE_GRID_STATES or BINDING_LIFECYCLE_STATES before event                       |
-| event     | condition | CORE_GRID_EVENTS or BINDING_LIFECYCLE_EVENTS invoked                            |
-| cell      | condition | COLUMN_CELLS (`text`, `number`, `flag`, or `choice`)                            |
-| operator  | condition | FILTER_OPERATORS (`contains`, `between`, or `equals`)                           |
-| ownership | condition | BINDING_OWNERSHIPS (`authored` or `model`)                                      |
-| input     | condition | TABLE_MATRIX_INPUTS (`valid`, `invalid`, `prevented`, or `fault`)               |
-| to        | outcome   | Lifecycle state after the event completes                                       |
-| outcome   | outcome   | Result classification (`applied`, `ignored`, `rejected`, `refused`, `admitted`) |
+| column      | part      | from                                                                            |
+| ----------- | --------- | ------------------------------------------------------------------------------- |
+| surface     | condition | TABLE_MATRIX_SURFACES (`core`, `filter`, or `browser`) and `filter-field`       |
+| from        | condition | CORE_GRID_STATES or BINDING_LIFECYCLE_STATES before event                       |
+| event       | condition | CORE_GRID_EVENTS, BINDING_LIFECYCLE_EVENTS, or FILTER_FIELD_EVENTS invoked      |
+| cell        | condition | COLUMN_CELLS (`text`, `number`, `flag`, or `choice`)                            |
+| operator    | condition | FILTER_OPERATORS (`contains`, `between`, or `equals`)                           |
+| ownership   | condition | BINDING_OWNERSHIPS (`authored` or `model`)                                      |
+| input       | condition | TABLE_MATRIX_INPUTS (`valid`, `invalid`, `prevented`, or `fault`)               |
+| composition | condition | FILTER_FIELD_COMPOSITIONS (`idle` or `active`)                                  |
+| text        | condition | FILTER_FIELD_TEXTS (`empty`, `equal`, `changed`, or `spaces`)                   |
+| column      | condition | FILTER_FIELD_COLUMNS (`declared`, `absent`, or `refused`)                       |
+| to          | outcome   | Lifecycle state after the event completes                                       |
+| outcome     | outcome   | Result classification (`applied`, `ignored`, `rejected`, `refused`, `admitted`) |
 
 ## Core grid lifecycle
 
@@ -166,3 +169,21 @@ How the Grid core lifecycle, filter admissibility, and TableBinding browser sync
 | table-114 | browser | empty     | filter-clear                                                                                                                                                                 |      |          | authored \| model | valid \| prevented \| fault | paged     | applied  | Clears the active filter under limit two and restores paged view from empty.                              | holds |       |
 | table-115 | browser | empty     | destroy                                                                                                                                                                      |      |          | authored \| model | valid \| prevented \| fault | destroyed | applied  | Releases listeners and restores DOM state into terminal destroyed state from empty.                       | holds |       |
 | table-116 | browser | destroyed | click-move \| change-limit \| click-sort \| click-expand \| change-select \| dom-mutate \| dom-insert-hidden \| dom-remove-hidden \| filter-empty \| filter-clear \| destroy |      |          | authored \| model | valid \| prevented \| fault | destroyed | ignored  | Ignores every control event, DOM edit, filter change, and repeated destroy in terminal destroyed state.   | holds |       |
+
+## Filter field
+
+| id        | surface      | event          | composition    | text                                | column                        | outcome | why                                                                                                             | state | today |
+| --------- | ------------ | -------------- | -------------- | ----------------------------------- | ----------------------------- | ------- | --------------------------------------------------------------------------------------------------------------- | ----- | ----- |
+| table-130 | filter-field | input          | active         | empty \| equal \| changed \| spaces | declared \| absent \| refused | ignored | Ignores input while composition is active.                                                                      | holds |       |
+| table-131 | filter-field | input          | idle           | changed                             | declared                      | applied | Applies changed text on a declared column and moves to page one.                                                | holds |       |
+| table-132 | filter-field | input          | idle           | empty                               | declared                      | applied | Removes the active filter on a declared column when input becomes empty and moves to page one.                  | holds |       |
+| table-133 | filter-field | input          | idle           | equal                               | declared                      | ignored | Ignores input whose trimmed text matches the active filter on a declared column.                                | holds |       |
+| table-134 | filter-field | input          | idle           | spaces                              | declared                      | ignored | Ignores spaces alone on a declared column when no filter is active.                                             | holds |       |
+| table-135 | filter-field | input          | idle           | empty \| equal \| changed \| spaces | absent                        | refused | Emits STRUCTURE error on input for an absent column without changing filters.                                   | holds |       |
+| table-136 | filter-field | input          | idle           | empty \| equal \| changed \| spaces | refused                       | refused | Emits STRUCTURE error on input for a refused column without changing filters.                                   | holds |       |
+| table-137 | filter-field | compositionend | idle \| active | changed                             | declared                      | applied | Applies changed text at compositionend on a declared column and moves to page one.                              | holds |       |
+| table-138 | filter-field | compositionend | idle \| active | empty                               | declared                      | applied | Removes the active filter on a declared column at compositionend when text becomes empty and moves to page one. | holds |       |
+| table-139 | filter-field | compositionend | idle \| active | equal                               | declared                      | ignored | Ignores compositionend whose trimmed text matches the active filter on a declared column.                       | holds |       |
+| table-140 | filter-field | compositionend | idle \| active | spaces                              | declared                      | ignored | Ignores spaces alone at compositionend on a declared column when no filter is active.                           | holds |       |
+| table-141 | filter-field | compositionend | idle \| active | empty \| equal \| changed \| spaces | absent                        | refused | Emits STRUCTURE error at compositionend for an absent column without changing filters.                          | holds |       |
+| table-142 | filter-field | compositionend | idle \| active | empty \| equal \| changed \| spaces | refused                       | refused | Emits STRUCTURE error at compositionend for a refused column without changing filters.                          | holds |       |

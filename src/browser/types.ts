@@ -60,7 +60,8 @@ export type TableBindingEventMap = {
  * Supply row for model-owned values and an empty body. Omit it to enhance authored rows
  * matching the supplied document. Each callback patches only the supplied row contents.
  * Detail receives a generated row containing a spanning cell. Scope contains the table and
- * its external controls. Describe customizes range and sort wording; range receives zero
+ * its external controls, including pager controls and `data-table-filter` inputs. Describe
+ * customizes range and sort wording; range receives zero
  * bounds for an empty view, and sort receives a one-based priority and active order count.
  * The error option handles listener throws; on.error observes
  * failed native reads and renders. Neither callback owns row placement or core teardown.

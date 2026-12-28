@@ -30,8 +30,13 @@ import {
 	CORE_GRID_EVENTS,
 	CORE_GRID_STATES,
 	createTableCoreHarness,
+	FILTER_FIELD_COLUMNS,
+	FILTER_FIELD_COMPOSITIONS,
+	FILTER_FIELD_EVENTS,
+	FILTER_FIELD_TEXTS,
 	FILTER_OPERATORS,
 	TABLE_BROWSER_SUBJECTS,
+	TABLE_FILTER_FIELD_SUBJECTS,
 	TABLE_MATRIX_SURFACES,
 } from './setup.js'
 import {
@@ -55,7 +60,11 @@ describe('table decision matrix', () => {
 	const coreCases = collectTableCoreCases()
 	const filterCases = collectTableFilterCases()
 	const nodeCases = [...coreCases, ...filterCases]
-	const allSubjects = [...nodeCases.map((entry) => entry.subject), ...TABLE_BROWSER_SUBJECTS]
+	const allSubjects = [
+		...nodeCases.map((entry) => entry.subject),
+		...TABLE_BROWSER_SUBJECTS,
+		...TABLE_FILTER_FIELD_SUBJECTS,
+	]
 
 	it('passes structural validation and static conflict checks', () => {
 		expect(scanMatrix(matrix)).toStrictEqual([])
@@ -66,8 +75,10 @@ describe('table decision matrix', () => {
 		expect(scanMatrixTransitions(browserMatrix, BINDING_TRANSITION_OPTIONS)).toStrictEqual([])
 	})
 
-	it('covers every declared surface, cell, operator, ownership, state, and event in its condition columns', () => {
-		expect(scanMatrixUnlisted(matrix, 'surface', TABLE_MATRIX_SURFACES)).toStrictEqual([])
+	it('covers every declared surface, cell, operator, ownership, state, event, composition, text, and column in its condition columns', () => {
+		expect(
+			scanMatrixUnlisted(matrix, 'surface', [...TABLE_MATRIX_SURFACES, 'filter-field']),
+		).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'cell', COLUMN_CELLS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'operator', FILTER_OPERATORS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'ownership', BINDING_OWNERSHIPS)).toStrictEqual([])
@@ -75,8 +86,15 @@ describe('table decision matrix', () => {
 			scanMatrixUnlisted(matrix, 'from', [...CORE_GRID_STATES, ...BINDING_LIFECYCLE_STATES]),
 		).toStrictEqual([])
 		expect(
-			scanMatrixUnlisted(matrix, 'event', [...CORE_GRID_EVENTS, ...BINDING_LIFECYCLE_EVENTS]),
+			scanMatrixUnlisted(matrix, 'event', [
+				...CORE_GRID_EVENTS,
+				...BINDING_LIFECYCLE_EVENTS,
+				...FILTER_FIELD_EVENTS,
+			]),
 		).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'composition', FILTER_FIELD_COMPOSITIONS)).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'text', FILTER_FIELD_TEXTS)).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'column', FILTER_FIELD_COLUMNS)).toStrictEqual([])
 	})
 
 	it('executes core StateScenario transitions sequentially against real Grid instances', async () => {
@@ -122,6 +140,7 @@ describe('planted negative controls', () => {
 		...coreCases.map((entry) => entry.subject),
 		...filterCases.map((entry) => entry.subject),
 		...TABLE_BROWSER_SUBJECTS,
+		...TABLE_FILTER_FIELD_SUBJECTS,
 	]
 
 	it('catches a dropped transition row as a missing state-event cell', () => {
