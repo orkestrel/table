@@ -4,9 +4,11 @@ import {
 	buildTableBrowserScenarios,
 	CallbackControl,
 	collectTableBrowserCases,
+	collectTableFilterFieldCases,
 	createNativeTableFixture,
 	createTableBrowserHarness,
 	driveTableBrowserCase,
+	driveTableFilterFieldCase,
 	readTableFixtureKeys,
 	renderTableFixtureDetail,
 	renderTableFixtureRow,
@@ -118,5 +120,69 @@ describe('native table fixtures', () => {
 			{ to: 'empty', outcome: 'applied' },
 		])
 		expect(buildTableBrowserScenarios().length).toBeGreaterThan(0)
+	})
+
+	it('drives filter-field matrix cases with page, filter, error count, and code observations', () => {
+		const applied = driveTableFilterFieldCase({
+			surface: 'filter-field',
+			event: 'input',
+			composition: 'idle',
+			prior: 'absent',
+			text: 'changed',
+			column: 'declared',
+		})
+		expect(applied.observed).toStrictEqual({
+			outcome: 'applied',
+			page: 'first',
+			filter: 'changed',
+			errors: 'zero',
+			code: 'absent',
+		})
+
+		const collected = collectTableFilterFieldCases([
+			{
+				surface: 'filter-field',
+				event: 'input',
+				composition: 'idle',
+				prior: 'equals',
+				text: 'empty',
+				column: 'declared',
+			},
+			{
+				surface: 'filter-field',
+				event: 'compositionend',
+				composition: 'active',
+				prior: 'other',
+				text: 'changed',
+				column: 'refused',
+			},
+		])
+		expect(collected.map((entry) => entry.observed)).toStrictEqual([
+			{
+				outcome: 'ignored',
+				page: 'kept',
+				filter: 'equals',
+				errors: 'zero',
+				code: 'absent',
+			},
+			{
+				outcome: 'refused',
+				page: 'kept',
+				filter: 'other',
+				errors: 'one',
+				code: 'STRUCTURE',
+			},
+		])
+
+		expect(() =>
+			driveTableFilterFieldCase({
+				surface: 'filter-field',
+				event: 'unknown',
+				composition: 'idle',
+				prior: 'absent',
+				text: 'empty',
+				column: 'declared',
+			}),
+		).toThrow('Unknown filter-field event')
 	})
 })

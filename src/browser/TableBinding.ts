@@ -37,7 +37,7 @@ export class TableBinding implements TableBindingInterface {
 	>()
 	readonly #controlValues = new Map<
 		HTMLSelectElement | HTMLOutputElement | HTMLInputElement,
-		{ readonly original: string; value: string }
+		{ readonly original: string; written: string | undefined }
 	>()
 	readonly #compositions = new Set<HTMLInputElement>()
 	readonly #schedule = this.#enqueue.bind(this)
@@ -117,13 +117,13 @@ export class TableBinding implements TableBindingInterface {
 		this.#scope.addEventListener('change', (event) => this.#change(event), {
 			signal: this.#lifetime.signal,
 		})
-		this.#scope.addEventListener('input', (event) => this.#input(event), {
+		this.#scope.addEventListener('input', (event) => this.#handleInput(event), {
 			signal: this.#lifetime.signal,
 		})
-		this.#scope.addEventListener('compositionstart', (event) => this.#compositionStart(event), {
+		this.#scope.addEventListener('compositionstart', (event) => this.#startComposition(event), {
 			signal: this.#lifetime.signal,
 		})
-		this.#scope.addEventListener('compositionend', (event) => this.#compositionEnd(event), {
+		this.#scope.addEventListener('compositionend', (event) => this.#endComposition(event), {
 			signal: this.#lifetime.signal,
 		})
 		this.#observe()
@@ -193,7 +193,8 @@ export class TableBinding implements TableBindingInterface {
 		for (const element of this.#attributes.keys()) this.#release(element)
 		for (const input of this.#checks.keys()) this.#release(input)
 		for (const [control, state] of this.#controlValues)
-			if (control.value === state.value) control.value = state.original
+			if (state.written !== undefined && control.value === state.written)
+				control.value = state.original
 		this.#restoreFocus(focused)
 		this.#rows.clear()
 		this.#values.clear()
@@ -365,7 +366,7 @@ export class TableBinding implements TableBindingInterface {
 		if (this.destroyed) return
 		this.#pager()
 		if (this.destroyed) return
-		this.#filters()
+		this.#renderFilters()
 		if (!outside) this.#restoreFocus(focused)
 		this.#observe()
 		if (this.#records.length > 0) this.#enqueue()
@@ -548,11 +549,8 @@ export class TableBinding implements TableBindingInterface {
 			const key = extractGridKey(this.#document.schema, row)
 			return key !== undefined && this.#document.selection.keys.has(key)
 		}).length
-		for (const input of this.#scope.querySelectorAll('input[type="checkbox"][data-table-page]'))
-			if (
-				input instanceof HTMLInputElement &&
-				(input.closest('table') === null || input.closest('table') === this.#element)
-			) {
+		for (const input of this.#scoped('input[type="checkbox"][data-table-page]'))
+			if (input instanceof HTMLInputElement) {
 				this.#check(
 					input,
 					view.length > 0 && selected === view.length,
@@ -565,6 +563,7 @@ export class TableBinding implements TableBindingInterface {
 
 	#scoped(selector: string): readonly HTMLElement[] {
 		return Array.from(this.#scope.querySelectorAll<HTMLElement>(selector)).filter((control) => {
+			if (this.#body.contains(control)) return false
 			const table = control.closest('table')
 			return table === null || table === this.#element
 		})
@@ -582,11 +581,23 @@ export class TableBinding implements TableBindingInterface {
 		if (!this.destroyed) this.#attribute(control, 'disabled', disabled ? '' : null)
 	}
 
+	#rememberControlValue(control: HTMLSelectElement | HTMLOutputElement | HTMLInputElement): {
+		readonly original: string
+		written: string | undefined
+	} {
+		const current = this.#controlValues.get(control)
+		if (current !== undefined) return current
+		const state = { original: control.value, written: undefined }
+		this.#controlValues.set(control, state)
+		return state
+	}
+
 	#value(control: HTMLSelectElement | HTMLOutputElement | HTMLInputElement, value: string): void {
-		const state = this.#controlValues.get(control)
-		if (state === undefined) this.#controlValues.set(control, { original: control.value, value })
-		else state.value = value
-		if (control.value !== value) control.value = value
+		const state = this.#rememberControlValue(control)
+		if (control.value !== value) {
+			control.value = value
+			state.written = value
+		}
 	}
 
 	#readRange(): GridRange {
@@ -668,11 +679,14 @@ export class TableBinding implements TableBindingInterface {
 			return
 		const outcome = attempt(() => {
 			const move = button.getAttribute('data-table-move')
-			if (move === 'previous' || move === 'next') {
+			if ((move === 'previous' || move === 'next') && !this.#body.contains(button)) {
 				this.#document.pagination.move(
 					this.#document.pagination.page + (move === 'previous' ? -1 : 1),
 				)
-			} else if (button.getAttribute('data-table-expand') === 'page') {
+			} else if (
+				button.getAttribute('data-table-expand') === 'page' &&
+				!this.#body.contains(button)
+			) {
 				const keys = this.#keys(this.#document.view)
 				const closing =
 					keys.length > 0 && keys.every((key) => this.#document.expansion.keys.has(key))
@@ -758,7 +772,7 @@ export class TableBinding implements TableBindingInterface {
 		const table = input.closest('table')
 		if (table !== null && table !== this.#element) return
 		const outcome = attempt(() => {
-			if (input.hasAttribute('data-table-page')) {
+			if (input.hasAttribute('data-table-page') && !this.#body.contains(input)) {
 				const keys = this.#keys(this.#document.view)
 				if (input.checked) this.#document.selection.select(keys)
 				else this.#document.selection.clear(keys)
@@ -780,7 +794,7 @@ export class TableBinding implements TableBindingInterface {
 		})
 	}
 
-	#filterInputs(): readonly HTMLInputElement[] {
+	#collectFilterInputs(): readonly HTMLInputElement[] {
 		return this.#scoped('input[data-table-filter]').filter(
 			(control): control is HTMLInputElement =>
 				control instanceof HTMLInputElement &&
@@ -788,22 +802,26 @@ export class TableBinding implements TableBindingInterface {
 		)
 	}
 
-	#filterText(column: string): string {
+	#readFilterText(column: string): string {
 		const filter = this.#document.filter.filter(column)
 		return filter?.operator === 'contains' ? filter.text : ''
 	}
 
-	#filters(): void {
-		for (const input of this.#filterInputs()) {
+	#renderFilters(): void {
+		for (const input of this.#compositions) {
+			if (!input.isConnected) this.#compositions.delete(input)
+		}
+		for (const input of this.#collectFilterInputs()) {
+			this.#rememberControlValue(input)
 			if (this.#compositions.has(input)) continue
 			const column = input.getAttribute('data-table-filter')
 			if (column === null) continue
-			const text = this.#filterText(column)
-			if (input.value.trim() !== text || input.value === text) this.#value(input, text)
+			const text = this.#readFilterText(column)
+			if (input.value.trim() !== text) this.#value(input, text)
 		}
 	}
 
-	#filterField(target: EventTarget | null): HTMLInputElement | undefined {
+	#findFilterField(target: EventTarget | null): HTMLInputElement | undefined {
 		if (
 			!(target instanceof HTMLInputElement) ||
 			(target.type !== 'text' && target.type !== 'search') ||
@@ -811,27 +829,32 @@ export class TableBinding implements TableBindingInterface {
 			target.disabled ||
 			target.readOnly ||
 			this.destroyed ||
-			!this.#filterInputs().includes(target)
+			!this.#collectFilterInputs().includes(target)
 		)
 			return undefined
 		return target
 	}
 
-	#compositionStart(event: CompositionEvent): void {
-		const input = this.#filterField(event.target)
+	#startComposition(event: CompositionEvent): void {
+		const input = this.#findFilterField(event.target)
 		if (input !== undefined) this.#compositions.add(input)
 	}
 
-	#compositionEnd(event: CompositionEvent): void {
+	#endComposition(event: CompositionEvent): void {
 		if (event.target instanceof HTMLInputElement) this.#compositions.delete(event.target)
-		const input = this.#filterField(event.target)
+		const input = this.#findFilterField(event.target)
 		if (input !== undefined) this.#applyFilter(input)
 	}
 
-	#input(event: Event): void {
-		if (event instanceof InputEvent && event.isComposing) return
-		const input = this.#filterField(event.target)
-		if (input !== undefined) this.#applyFilter(input)
+	#handleInput(event: Event): void {
+		const input = this.#findFilterField(event.target)
+		if (
+			input === undefined ||
+			this.#compositions.has(input) ||
+			(event instanceof InputEvent && event.isComposing)
+		)
+			return
+		this.#applyFilter(input)
 	}
 
 	#applyFilter(input: HTMLInputElement): void {
@@ -841,13 +864,13 @@ export class TableBinding implements TableBindingInterface {
 			const declared = column === null ? undefined : extractColumn(this.#document.schema, column)
 			if (
 				declared === undefined ||
-				!admitsFilter(declared, { column: declared.key, operator: 'contains', text })
+				!admitsFilter(declared, { column: declared.key, operator: 'contains', text: '' })
 			)
 				throw new TableBindingError(
 					'STRUCTURE',
 					'The filter field names no column that admits contains',
 				)
-			if (text === this.#filterText(declared.key)) return
+			if (text === this.#readFilterText(declared.key)) return
 			if (text === '') this.#document.filter.remove(declared.key)
 			else this.#document.filter.set({ column: declared.key, operator: 'contains', text })
 			if (!this.destroyed && !this.#document.destroyed) this.#document.pagination.move(1)

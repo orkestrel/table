@@ -33,6 +33,7 @@ import {
 	FILTER_FIELD_COLUMNS,
 	FILTER_FIELD_COMPOSITIONS,
 	FILTER_FIELD_EVENTS,
+	FILTER_FIELD_PRIORS,
 	FILTER_FIELD_TEXTS,
 	FILTER_OPERATORS,
 	TABLE_BROWSER_SUBJECTS,
@@ -75,10 +76,8 @@ describe('table decision matrix', () => {
 		expect(scanMatrixTransitions(browserMatrix, BINDING_TRANSITION_OPTIONS)).toStrictEqual([])
 	})
 
-	it('covers every declared surface, cell, operator, ownership, state, event, composition, text, and column in its condition columns', () => {
-		expect(
-			scanMatrixUnlisted(matrix, 'surface', [...TABLE_MATRIX_SURFACES, 'filter-field']),
-		).toStrictEqual([])
+	it('covers every declared surface, cell, operator, ownership, state, event, composition, prior, text, and column in its condition columns', () => {
+		expect(scanMatrixUnlisted(matrix, 'surface', TABLE_MATRIX_SURFACES)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'cell', COLUMN_CELLS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'operator', FILTER_OPERATORS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'ownership', BINDING_OWNERSHIPS)).toStrictEqual([])
@@ -93,6 +92,7 @@ describe('table decision matrix', () => {
 			]),
 		).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'composition', FILTER_FIELD_COMPOSITIONS)).toStrictEqual([])
+		expect(scanMatrixUnlisted(matrix, 'prior', FILTER_FIELD_PRIORS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'text', FILTER_FIELD_TEXTS)).toStrictEqual([])
 		expect(scanMatrixUnlisted(matrix, 'column', FILTER_FIELD_COLUMNS)).toStrictEqual([])
 	})

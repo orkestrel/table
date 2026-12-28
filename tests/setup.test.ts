@@ -26,6 +26,11 @@ import {
 	createTableCoreHarness,
 	createTextBudgetSchema,
 	driveTableCoreCase,
+	FILTER_FIELD_COLUMNS,
+	FILTER_FIELD_COMPOSITIONS,
+	FILTER_FIELD_EVENTS,
+	FILTER_FIELD_PRIORS,
+	FILTER_FIELD_TEXTS,
 	FILTER_OPERATORS,
 	KeyStore,
 	matchDirection,
@@ -34,6 +39,7 @@ import {
 	readDestroyedWrites,
 	readGridError,
 	TABLE_BROWSER_SUBJECTS,
+	TABLE_FILTER_FIELD_SUBJECTS,
 	TABLE_MATRIX_SURFACES,
 	TableCoreHarness,
 	TestMetadata,
@@ -266,8 +272,8 @@ describe('root test setup', () => {
 		expect([...store.keys]).toStrictEqual(['2', '3'])
 	})
 
-	it('exposes complete core, filter, and browser matrix catalogs and drives core scenarios', () => {
-		expect(TABLE_MATRIX_SURFACES).toStrictEqual(['core', 'filter', 'browser'])
+	it('exposes complete core, filter, browser, and filter-field matrix catalogs and drives core scenarios', () => {
+		expect(TABLE_MATRIX_SURFACES).toStrictEqual(['core', 'filter', 'browser', 'filter-field'])
 		expect(CORE_GRID_STATES).toContain('empty')
 		expect(CORE_GRID_EVENTS).toContain('row-add')
 		expect(CORE_GRID_GUARDS).toHaveLength(2)
@@ -279,6 +285,18 @@ describe('root test setup', () => {
 		expect(BINDING_OWNERSHIPS).toStrictEqual(['authored', 'model'])
 		expect(BINDING_LIFECYCLE_GUARDS).toHaveLength(6)
 		expect(TABLE_BROWSER_SUBJECTS.length).toBeGreaterThan(0)
+		expect(FILTER_FIELD_EVENTS).toStrictEqual(['input', 'compositionend'])
+		expect(FILTER_FIELD_COMPOSITIONS).toStrictEqual(['idle', 'active'])
+		expect(FILTER_FIELD_PRIORS).toStrictEqual(['absent', 'same', 'other', 'equals'])
+		expect(FILTER_FIELD_TEXTS).toStrictEqual(['empty', 'equal', 'changed', 'spaces'])
+		expect(FILTER_FIELD_COLUMNS).toStrictEqual(['declared', 'absent', 'refused'])
+		expect(TABLE_FILTER_FIELD_SUBJECTS).toHaveLength(
+			FILTER_FIELD_EVENTS.length *
+				FILTER_FIELD_COMPOSITIONS.length *
+				FILTER_FIELD_PRIORS.length *
+				FILTER_FIELD_TEXTS.length *
+				FILTER_FIELD_COLUMNS.length,
+		)
 
 		const harness = createTableCoreHarness()
 		try {

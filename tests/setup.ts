@@ -330,7 +330,7 @@ export class KeyStore {
 }
 
 /** Names every rule-table surface partitioned in `table.md`. */
-export type TableMatrixSurface = 'core' | 'filter' | 'browser'
+export type TableMatrixSurface = 'core' | 'filter' | 'browser' | 'filter-field'
 
 /** Names every lifecycle state of `Grid` modeled in the `core` surface. */
 export type CoreGridState =
@@ -379,11 +379,14 @@ export type BindingLifecycleEvent =
 /** Names the DOM row-ownership modes of `TableBinding`. */
 export type BindingOwnership = 'authored' | 'model'
 
-/** Names every DOM event handled by a scoped `data-table-filter` field. */
+/** Names each DOM event modeled by the `filter-field` matrix surface. */
 export type FilterFieldEvent = 'input' | 'compositionend'
 
 /** Names the composition states of a scoped `data-table-filter` field. */
 export type FilterFieldComposition = 'idle' | 'active'
+
+/** Names the prior column filter states modeled in the `filter-field` surface of `table.md`. */
+export type FilterFieldPrior = 'absent' | 'same' | 'other' | 'equals'
 
 /** Names the trimmed text categories of a scoped `data-table-filter` field. */
 export type FilterFieldText = 'empty' | 'equal' | 'changed' | 'spaces'
@@ -396,6 +399,7 @@ export const TABLE_MATRIX_SURFACES: readonly TableMatrixSurface[] = Object.freez
 	'core',
 	'filter',
 	'browser',
+	'filter-field',
 ])
 
 /** Lists every `Grid` lifecycle state modeled in `table.md`. */
@@ -478,6 +482,14 @@ export const FILTER_FIELD_COMPOSITIONS: readonly FilterFieldComposition[] = Obje
 	'active',
 ])
 
+/** Lists every prior filter state modeled in the `filter-field` surface of `table.md`. */
+export const FILTER_FIELD_PRIORS: readonly FilterFieldPrior[] = Object.freeze([
+	'absent',
+	'same',
+	'other',
+	'equals',
+])
+
 /** Lists every text category modeled in the `filter-field` surface of `table.md`. */
 export const FILTER_FIELD_TEXTS: readonly FilterFieldText[] = Object.freeze([
 	'empty',
@@ -494,15 +506,17 @@ export const FILTER_FIELD_COLUMNS: readonly FilterFieldColumn[] = Object.freeze(
 ])
 
 /**
- * Lists every `(event, composition, text, column)` subject driven against a real
+ * Lists every `(event, composition, prior, text, column)` subject driven against a real
  * `data-table-filter` field in the browser and verified against `scanMatrixIdle`.
  */
 export const TABLE_FILTER_FIELD_SUBJECTS: readonly MatrixSubject[] = Object.freeze(
 	FILTER_FIELD_EVENTS.flatMap((event) =>
 		FILTER_FIELD_COMPOSITIONS.flatMap((composition) =>
-			FILTER_FIELD_TEXTS.flatMap((text) =>
-				FILTER_FIELD_COLUMNS.map((column) =>
-					Object.freeze({ surface: 'filter-field', event, composition, text, column }),
+			FILTER_FIELD_PRIORS.flatMap((prior) =>
+				FILTER_FIELD_TEXTS.flatMap((text) =>
+					FILTER_FIELD_COLUMNS.map((column) =>
+						Object.freeze({ surface: 'filter-field', event, composition, prior, text, column }),
+					),
 				),
 			),
 		),

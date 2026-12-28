@@ -159,21 +159,27 @@ limit changes update the select; include an option for each limit your page uses
 states follow the bounds. A focused button that becomes disabled hands focus to the enabled
 opposite button, or to the named table when neither direction is available.
 
-A text or search `input` inside the binding's scope with `data-table-filter="COLUMN"` binds that
-column's `contains` filter, where `COLUMN` is the column key. Outside an active composition and at
-`compositionend`, the binding trims the field's value, sets `{ column, operator: 'contains', text }`
-when the trimmed text is not empty or removes that column's filter when it is empty, and moves to
-page 1. When the trimmed text matches the column's active `contains` filter, the binding writes
-nothing and leaves the page where it stands. At render, each matching field reflects its column's
-`contains` filter text, or no text where the column has no filter or has a `between` or an `equals`
-filter. It keeps its own text while it is composed and while its trimmed text matches the filter. A field
-naming an undeclared column or a column whose cell refuses `contains` emits `error` with
-`STRUCTURE` on each input event without changing filters. Matching stays case-sensitive unless the
-document supplies a `CellMatcher`. Disabled and read-only fields ignore input events while still
-reflecting programmatic filters, and every other element carrying `data-table-filter` or nested
-inside another table is left alone. Two fields naming one column stay synchronized. Destroy
-restores each field's authored value where the binding's last write still stands and stops
-listening.
+A text or search `input` outside the bound `tbody` and inside the binding's scope with
+`data-table-filter="COLUMN"` binds that column's `contains` filter, where `COLUMN` is the column
+key. Outside an active composition and at `compositionend`, the binding trims the field's value.
+Where the trimmed text is not empty and differs from the column's active `contains` filter, the
+binding sets `{ column, operator: 'contains', text }` and moves to page 1. Where the trimmed text
+is empty, the binding removes an active `contains` filter of that column and moves to page 1, and
+changes nothing where no `contains` filter stands—leaving an `equals` or `between` filter in force,
+because the field shows nothing for a filter that it does not own. Where the trimmed text equals
+the column's active `contains` filter, the binding writes nothing and leaves the page where it
+stands. At render, each matching field reflects its column's `contains` filter text, or no text
+where the column has no filter or holds a `between` or `equals` filter. Each field keeps its own
+text while composed and while its trimmed text equals the filter's text. A field naming an
+undeclared column or a column whose cell refuses `contains` emits `error` with `STRUCTURE` on
+`input` outside a composition and on `compositionend`, changing no filter; no `input` event during
+a composition emits. Text over the `contains` string limit emits the `GridError` coded `CELL` that
+the filter raises. Matching stays case-sensitive unless the document supplies a `CellMatcher`.
+Disabled and read-only fields ignore `input` and `compositionend` events while still reflecting
+programmatic filters, and every other element carrying `data-table-filter`, inside a nested table,
+or inside the bound `tbody` is left alone. Two fields naming one column stay synchronized. Calling
+`destroy` restores each field's authored value only where the binding's last write still stands and
+stops listening.
 
 The range output is cleared before filling on a later task. It fills initially and when the
 displayed range, filtered count, page, page count, or limit changes. Sorting, selection, expansion,

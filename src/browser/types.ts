@@ -64,7 +64,17 @@ export type TableBindingEventMap = {
  * customizes range and sort wording; range receives zero
  * bounds for an empty view, and sort receives a one-based priority and active order count.
  * The error option handles listener throws; on.error observes
- * failed native reads and renders. Neither callback owns row placement or core teardown.
+ * failed native reads, renders, and control writes including `data-table-filter` fields.
+ * Neither callback owns row placement or core teardown.
+ * @example
+ * ```ts
+ * import type { TableBindingOptions } from '@orkestrel/table/browser'
+ *
+ * const options: TableBindingOptions = {
+ * 	scope: document.body,
+ * 	on: { error: (error) => console.error(error) },
+ * }
+ * ```
  */
 export interface TableBindingOptions {
 	readonly row?: GridRenderHandler

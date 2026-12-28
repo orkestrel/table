@@ -8,13 +8,14 @@ import type {
 	FilterFieldColumn,
 	FilterFieldComposition,
 	FilterFieldEvent,
+	FilterFieldPrior,
 	FilterFieldText,
 } from './setup.js'
 import { createRecorder, requireValue, waitForCondition } from '@orkestrel/test'
 import { render } from '@orkestrel/test/browser'
 import { userEvent } from 'vitest/browser'
-import { createGrid } from '@src/core'
-import { createTableBinding, readTable } from '@src/browser'
+import { createGrid, isGridError } from '@src/core'
+import { createTableBinding, isTableBindingError, readTable } from '@src/browser'
 
 /** Creates a connected, explicitly keyed native table and its scoped page control.
  * @param authored - Whether to seed native rows.
@@ -449,11 +450,27 @@ export async function collectTableBrowserCases(
 
 /** Drives one `filter-field` subject against a real `TableBinding` and returns its `MatrixCase`. */
 export function driveTableFilterFieldCase(subject: MatrixSubject): MatrixCase {
-	const event = readFilterFieldEvent(String(subject.event))
-	const composition = readFilterFieldComposition(String(subject.composition))
-	const text = readFilterFieldText(String(subject.text))
-	const column = readFilterFieldColumn(String(subject.column))
-	const { root, element } = createNativeTableFixture(true)
+	if (!isFilterFieldEvent(subject.event)) {
+		throw new Error(`Unknown filter-field event: ${String(subject.event)}`)
+	}
+	if (!isFilterFieldComposition(subject.composition)) {
+		throw new Error(`Unknown filter-field composition: ${String(subject.composition)}`)
+	}
+	if (!isFilterFieldPrior(subject.prior)) {
+		throw new Error(`Unknown filter-field prior: ${String(subject.prior)}`)
+	}
+	if (!isFilterFieldText(subject.text)) {
+		throw new Error(`Unknown filter-field text: ${String(subject.text)}`)
+	}
+	if (!isFilterFieldColumn(subject.column)) {
+		throw new Error(`Unknown filter-field column: ${String(subject.column)}`)
+	}
+	const event = subject.event
+	const composition = subject.composition
+	const prior = subject.prior
+	const text = subject.text
+	const column = subject.column
+	const { root, element } = createNativeTableFixture()
 	const field = document.createElement('input')
 	field.type = 'text'
 	field.setAttribute(
@@ -462,9 +479,21 @@ export function driveTableFilterFieldCase(subject: MatrixSubject): MatrixCase {
 	)
 	root.prepend(field)
 	const projection = readTable(element)
-	const grid = createGrid(projection.schema, { rows: projection.rows, limit: 1 })
-	if (text === 'empty' || text === 'equal') {
+	const grid = createGrid(projection.schema, {
+		rows: [
+			{ id: 'c1', name: 'Cedar', age: 30 },
+			{ id: 'c2', name: 'Cedar', age: 20 },
+			{ id: 'b1', name: 'Birch', age: 40 },
+			{ id: 'b2', name: 'Birch', age: 50 },
+		],
+		limit: 1,
+	})
+	if (prior === 'same') {
 		grid.filter.set({ column: 'name', operator: 'contains', text: 'r' })
+	} else if (prior === 'other') {
+		grid.filter.set({ column: 'name', operator: 'contains', text: 'e' })
+	} else if (prior === 'equals') {
+		grid.filter.set({ column: 'name', operator: 'equals', value: 'Cedar' })
 	}
 	grid.pagination.move(2)
 	const errors = createRecorder<readonly [unknown]>()
@@ -472,13 +501,14 @@ export function driveTableFilterFieldCase(subject: MatrixSubject): MatrixCase {
 	grid.emitter.on('filter', filters.handler)
 	const binding = createTableBinding(element, grid, {
 		scope: root,
+		row: renderTableFixtureRow,
 		on: { error: errors.handler },
 	})
 	try {
 		if (composition === 'active') {
 			field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
 		}
-		field.value = text === 'empty' ? '' : text === 'equal' ? 'r ' : text === 'changed' ? 'r' : '   '
+		field.value = text === 'empty' ? '' : text === 'equal' ? 'r ' : text === 'changed' ? 'B' : '   '
 		if (event === 'input') {
 			field.dispatchEvent(
 				new InputEvent('input', { bubbles: true, isComposing: composition === 'active' }),
@@ -487,10 +517,38 @@ export function driveTableFilterFieldCase(subject: MatrixSubject): MatrixCase {
 			field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
 		}
 		const outcome = errors.count > 0 ? 'refused' : filters.count > 0 ? 'applied' : 'ignored'
+		const page =
+			grid.pagination.page === 1
+				? 'first'
+				: grid.pagination.page === 2
+					? 'kept'
+					: String(grid.pagination.page)
+		const active = grid.filter.filter('name')
+		const filter =
+			active === undefined
+				? 'absent'
+				: active.operator === 'equals' && active.value === 'Cedar'
+					? 'equals'
+					: active.operator === 'contains' && active.text === 'r'
+						? 'same'
+						: active.operator === 'contains' && active.text === 'e'
+							? 'other'
+							: active.operator === 'contains' && active.text === 'B'
+								? 'changed'
+								: 'unexpected'
+		const count = errors.count === 0 ? 'zero' : errors.count === 1 ? 'one' : String(errors.count)
+		const code =
+			errors.count === 0
+				? 'absent'
+				: errors.calls
+						.map(([error]) =>
+							isTableBindingError(error) ? error.code : isGridError(error) ? error.code : 'UNKNOWN',
+						)
+						.join(',')
 		return {
-			label: `filter-field/${event}/${composition}/${text}/${column}`,
+			label: `filter-field/${event}/${composition}/${prior}/${text}/${column}`,
 			subject,
-			observed: { outcome },
+			observed: { outcome, page, filter, errors: count, code },
 		}
 	} finally {
 		binding.destroy()
@@ -683,45 +741,22 @@ function readBindingEvent(name: string): BindingLifecycleEvent {
 	}
 }
 
-function readFilterFieldEvent(name: string): FilterFieldEvent {
-	switch (name) {
-		case 'input':
-		case 'compositionend':
-			return name
-		default:
-			throw new Error(`Unknown filter-field event: ${name}`)
-	}
+function isFilterFieldEvent(value: unknown): value is FilterFieldEvent {
+	return value === 'input' || value === 'compositionend'
 }
 
-function readFilterFieldComposition(name: string): FilterFieldComposition {
-	switch (name) {
-		case 'idle':
-		case 'active':
-			return name
-		default:
-			throw new Error(`Unknown filter-field composition: ${name}`)
-	}
+function isFilterFieldComposition(value: unknown): value is FilterFieldComposition {
+	return value === 'idle' || value === 'active'
 }
 
-function readFilterFieldText(name: string): FilterFieldText {
-	switch (name) {
-		case 'empty':
-		case 'equal':
-		case 'changed':
-		case 'spaces':
-			return name
-		default:
-			throw new Error(`Unknown filter-field text: ${name}`)
-	}
+function isFilterFieldPrior(value: unknown): value is FilterFieldPrior {
+	return value === 'absent' || value === 'same' || value === 'other' || value === 'equals'
 }
 
-function readFilterFieldColumn(name: string): FilterFieldColumn {
-	switch (name) {
-		case 'declared':
-		case 'absent':
-		case 'refused':
-			return name
-		default:
-			throw new Error(`Unknown filter-field column: ${name}`)
-	}
+function isFilterFieldText(value: unknown): value is FilterFieldText {
+	return value === 'empty' || value === 'equal' || value === 'changed' || value === 'spaces'
+}
+
+function isFilterFieldColumn(value: unknown): value is FilterFieldColumn {
+	return value === 'declared' || value === 'absent' || value === 'refused'
 }
