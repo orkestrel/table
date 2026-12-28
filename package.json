@@ -81,7 +81,7 @@
 		"@orkestrel/browser": "^0.0.51",
 		"@orkestrel/guide": "^0.0.46",
 		"@orkestrel/probe": "^0.0.42",
-		"@orkestrel/scaffold": "^0.0.178",
+		"@orkestrel/scaffold": "^0.0.179",
 		"@orkestrel/test": "^0.0.71",
 		"@types/node": "^26.6.12",
 		"@vitest/browser-playwright": "^5.1.2",
